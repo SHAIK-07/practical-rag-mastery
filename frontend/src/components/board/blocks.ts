@@ -257,3 +257,41 @@ export function filterSummary(type: string, blocked: Record<string, number>) {
   const verb = type === "access_control" ? "blocked" : "dropped stale";
   return total ? `${verb} ${total} chunk${total === 1 ? "" : "s"} before ranking (${parts})` : `nothing ${type === "access_control" ? "blocked" : "stale"} (${Object.keys(blocked).join(", ")})`;
 }
+
+// ------------------------------------------------------------------ named pipelines: saving a board, comparing two configs
+export type SavedBoard = { nodes: { id: string; type: string; position: { x: number; y: number }; params: Config }[]; edges: { source: string; target: string }[] };
+
+export function toBoard(nodes: BlockNode[], edges: { source: string; target: string }[]): SavedBoard {
+  return {
+    nodes: nodes.map((n) => ({ id: n.id, type: n.data.type, position: n.position, params: n.data.params })),
+    edges: edges.map((e) => ({ source: e.source, target: e.target })),
+  };
+}
+
+/** The board a pipeline saved, or null when it holds nothing usable (blocks this version no longer has are dropped). */
+export function fromBoard(board: Partial<SavedBoard> | null | undefined, defaults: Config) {
+  if (!board?.nodes?.length) return null;
+  const nodes = board.nodes.filter((n) => BLOCK[n.type]).map((n) => ({ ...makeNode(n.type, n.position, defaults, n.params), id: n.id }));
+  const ids = new Set(nodes.map((n) => n.id));
+  const edges = (board.edges ?? []).filter((e) => ids.has(e.source) && ids.has(e.target)).map((e) => link(e.source, e.target));
+  return { nodes, edges };
+}
+
+/** One plain line per setting that differs between two compiled configs, e.g. "Cross-encoder rerank: on in A, off in B".
+ *  A parameter is listed only when a block that uses it is on in one of the two. */
+export function configDiff(a: Config, b: Config, [na, nb]: [string, string]): string[] {
+  const owners = (key: string) => BLOCKS.filter((x) => x.params?.includes(key));
+  const on = (c: Config, blk: BlockDef) => !blk.set || Object.entries(blk.set).every(([k, v]) => c[k] === v);
+  const label = (key: string) => BLOCKS.find((x) => x.set && typeof x.set[key] === "boolean")?.label ?? key.replace(/_/g, " ");
+  const show = (v: unknown) => (typeof v === "boolean" ? (v ? "on" : "off") : String(v));
+  const out: string[] = [];
+  for (const key of Object.keys({ ...a, ...b })) {
+    if (JSON.stringify(a[key]) === JSON.stringify(b[key])) continue;
+    const used = owners(key);
+    if (used.length && !used.some((o) => on(a, o) || on(b, o))) continue;
+    out.push(`${label(key)}: ${show(a[key])} in ${na}, ${show(b[key])} in ${nb}`);
+  }
+  return out;
+}
+
+export const sameConfig = (a: Config, b: Config) => configDiff(a, b, ["a", "b"]).length === 0;

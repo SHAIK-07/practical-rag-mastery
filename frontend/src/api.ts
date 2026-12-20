@@ -1,6 +1,6 @@
 import type {
   CacheView, Catalog, Chunk, Config, DataChunk, DataChunkRow, DataOverview, EmbeddingView, ExperimentRun, FileDetail, FileRow, Golden,
-  GoldenView, HashesView, Health, KeyTest, Persona, Preset, Session, SessionDetail, Setup, StreamEvent, Usage,
+  GoldenView, HashesView, Health, KeyTest, Persona, Pipeline, Preset, RunFull, RunLight, Session, SessionDetail, Setup, StreamEvent, Usage,
 } from "./types";
 import type { CacheExplain, IndexInfo, IndexSearch, TermPostings } from "./components/data/indexTypes";
 
@@ -92,4 +92,16 @@ export const api = {
     golden: () => json<GoldenView>("/api/data/golden"),
   },
   deleteRun: (id: string) => json(`/api/experiments/${id}`, { method: "DELETE" }),
+
+  // Experiment board: named pipelines and the run history
+  pipelines: () => json<Pipeline[]>("/api/pipelines"),
+  createPipeline: (body: Pick<Pipeline, "name" | "board" | "config">) =>
+    json<Pipeline>("/api/pipelines", { method: "POST", body: JSON.stringify(body) }),
+  updatePipeline: (id: string, body: Partial<Pick<Pipeline, "name" | "board" | "config">>) =>
+    json<Pipeline>(`/api/pipelines/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deletePipeline: (id: string) => json(`/api/pipelines/${id}`, { method: "DELETE" }),
+  boardRuns: () => json<RunLight[]>("/api/runs"),
+  boardRun: (id: string) => json<RunFull>(`/api/runs/${id}`),
+  deleteBoardRun: (id: string) => json(`/api/runs/${id}`, { method: "DELETE" }),
+  deleteRunGroup: (gid: string) => json<{ deleted: number }>(`/api/runs/group/${gid}`, { method: "DELETE" }),
 };

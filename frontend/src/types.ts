@@ -188,6 +188,31 @@ export type ExperimentRun = {
   created_at?: string;
 };
 
+// ------------------------------------------------------------------ experiment board: named pipelines and the run history
+export type SavedNode = { id: string; type: string; position: { x: number; y: number }; params: Config };
+export type BoardLayout = { nodes: SavedNode[]; edges: { source: string; target: string }[] };
+export type Pipeline = { id: string; name: string; board: BoardLayout; config: Config; created_at: string; updated_at: string };
+export type RunKind = "question" | "golden";
+export type QuestionSummary = {
+  answer_preview: string; llm_calls: number; ms: number; error: string | null; top_ids: string[];
+  metrics: GoldenMetrics["metrics"] | null;
+};
+export type QuestionResult = {
+  answer: string; citations: Citation[]; steps: Step[]; top: ChunkRow[]; metrics: GoldenMetrics | null;
+  llm_calls: number; ms: number; route: string | null; error: string | null;
+};
+export type GoldenResult = { summary: ExperimentSummary; rows: ExperimentRow[] };
+type RunBase = {
+  id: string; group_id: string; pipeline_id: string | null; pipeline_name: string; persona: string;
+  config: Config; created_at: string;
+};
+export type RunLight =
+  | (RunBase & { kind: "question"; question: string; summary: QuestionSummary })
+  | (RunBase & { kind: "golden"; question: null; summary: ExperimentSummary });
+export type RunFull =
+  | (Extract<RunLight, { kind: "question" }> & { result: QuestionResult })
+  | (Extract<RunLight, { kind: "golden" }> & { result: GoldenResult });
+
 export type StreamEvent =
   | { type: "step"; step: Step }
   | { type: "citations"; citations: Citation[] }
@@ -199,7 +224,9 @@ export type StreamEvent =
   | { type: "thread"; thread_id: string }
   | { type: "start"; questions: number; k: number }
   | { type: "row"; row: ExperimentRow }
-  | { type: "done"; run: ExperimentRun }
+  | { type: "done"; run: ExperimentRun; saved?: RunLight }
+  | { type: "saved"; run: RunLight }
+  | { type: "saved_error"; message: string }
   | { type: "metrics"; metrics: GoldenMetrics }
   | { type: "metrics_error"; message: string };
 
