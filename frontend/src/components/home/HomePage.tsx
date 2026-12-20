@@ -31,10 +31,7 @@ export function HomePage({ offline, onTab, onRetry }: { offline: string; onTab: 
     <div className="glass h-full overflow-y-auto rounded-2xl">
       <div className="mx-auto max-w-6xl space-y-12 px-6 py-10 lg:px-10">
         <Hero setup={setup} down={!!down} todo={todo} onTab={onTab} />
-        <Section eyebrow="Why it's built this way" title="The patterns that matter once RAG leaves the demo"
-          sub="Each one is in the code and measured on the same golden questions, not just described.">
-          <Highlights />
-        </Section>
+        <Highlights />
         <Section eyebrow="How it works" title="What happens when you ask a question"
           sub="Every box is a real step in the app's LangGraph pipeline. Each one can be switched on or off, and the trace under every answer shows what it did.">
           <Flow />
@@ -194,22 +191,38 @@ const HIGHLIGHTS: { icon: string; title: string; text: string; figure: string }[
     text: "Compression saved tokens but lost evidence, and no query rewrite beat the baseline. The guides show both." },
 ];
 
+/** The one dark band on the page: near-black panel, cards as faint white layers, the figures in mono. */
 function Highlights() {
   return (
-    <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-      {HIGHLIGHTS.map((h) => (
-        <div key={h.title} className="card flex flex-col rounded-xl p-4 ring-1 ring-stone-200">
-          <div className="flex items-center gap-3">
-            <IconTile name={h.icon} tone="bg-accent/10 text-accent" />
-            <div className="text-sm font-semibold text-stone-900">{h.title}</div>
+    <section className="relative overflow-hidden rounded-2xl bg-stone-950 p-6 text-white shadow-[0_24px_56px_-24px_rgb(15_23_42/0.55)] ring-1 ring-stone-900 lg:p-8">
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-white/15" />
+      <div className="text-xs font-medium text-stone-400">Why it's built this way</div>
+      <h2 className="mt-0.5 text-xl font-semibold tracking-tight">The patterns that matter once RAG leaves the demo</h2>
+      <p className="mt-1 max-w-3xl text-small text-stone-400">Each one is in the code and measured on the same golden questions, not just described.</p>
+      <div className="mt-5 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+        {HIGHLIGHTS.map((h) => (
+          <div key={h.title} className="flex flex-col rounded-xl bg-white/[0.04] p-4 ring-1 ring-white/10 transition hover:bg-white/[0.07] hover:ring-white/20">
+            <div className="flex items-center gap-3">
+              <DarkTile name={h.icon} />
+              <div className="text-sm font-semibold text-white">{h.title}</div>
+            </div>
+            <p className="mt-2.5 text-small leading-relaxed text-stone-300">{h.text}</p>
+            <div className="mt-auto pt-3">
+              <span className="inline-block rounded-md bg-white/10 px-2 py-0.5 font-mono text-2xs font-medium text-sky-200">{h.figure}</span>
+            </div>
           </div>
-          <p className="mt-2.5 text-small leading-relaxed text-stone-600">{h.text}</p>
-          <div className="mt-auto pt-3">
-            <span className="inline-block rounded-md bg-stone-100 px-2 py-0.5 font-mono text-2xs font-medium text-stone-700">{h.figure}</span>
-          </div>
-        </div>
-      ))}
-    </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** IconTile for dark surfaces: the light tile's white sheen would read as haze on black. */
+function DarkTile({ name }: { name: string }) {
+  return (
+    <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/25 text-sky-200 ring-1 ring-white/10">
+      <Icon name={name} className="size-4" />
+    </span>
   );
 }
 
@@ -246,10 +259,10 @@ function Curriculum() {
           </span>
         </button>
       ))}
-      <button type="button" onClick={() => open()} className="glass-subtle flex flex-col justify-center rounded-xl p-3.5 text-left ring-1 ring-stone-200 transition hover:ring-accent/40">
-        <span className="text-small font-semibold text-stone-900">The whole journey</span>
-        <span className="mt-1 text-xs text-stone-500">The Guide's overview: every lesson and what it adds to the pipeline.</span>
-        <span className="mt-3 flex items-center gap-1 text-2xs font-medium text-accent">Open the Guide<Icon name="arrowright" className="size-3" /></span>
+      <button type="button" onClick={() => open()} className="group flex flex-col justify-center rounded-xl bg-stone-900 p-3.5 text-left ring-1 ring-stone-900 transition hover:-translate-y-px hover:bg-stone-800">
+        <span className="flex items-center gap-2.5"><DarkTile name="compass" /><span className="text-small font-semibold text-white">The whole journey</span></span>
+        <span className="mt-2 text-xs leading-relaxed text-stone-400">The Guide's overview: every lesson and what it adds to the pipeline.</span>
+        <span className="mt-3 flex items-center gap-1 text-2xs font-medium text-sky-300 group-hover:text-sky-200">Open the Guide<Icon name="arrowright" className="size-3" /></span>
       </button>
     </div>
   );
@@ -467,12 +480,12 @@ function Tour({ onTab }: { onTab: (t: Tab) => void }) {
 function Stack({ models }: { models?: Setup["models"] }) {
   const items = ["LangGraph", "LangChain", "FastAPI", "React 19 + Vite", "Tailwind CSS v4", "React Flow", "Chroma (HNSW)", "fastembed · bge-small", "rank-bm25", "FlashRank", models?.llm ?? "Gemini", "RAGAS", "SQLite"];
   return (
-    <div className="card rounded-xl p-4 ring-1 ring-stone-200">
-      <div className="text-xs font-medium text-stone-500">Built with</div>
+    <div className="rounded-2xl bg-stone-950 p-5 ring-1 ring-stone-900">
+      <div className="text-xs font-medium text-stone-400">Built with</div>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {items.map((s) => <span key={s} className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-2xs text-stone-700">{s}</span>)}
+        {items.map((s) => <span key={s} className="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-2xs text-stone-200 ring-1 ring-white/10">{s}</span>)}
       </div>
-      <p className="mt-3 text-xs text-stone-500">
+      <p className="mt-3 text-xs leading-relaxed text-stone-400">
         Embeddings and reranking run locally on the CPU, so the Gemini quota ({models?.daily_limit ?? 500} requests a day{models?.llm_rpm ? `, ${models.llm_rpm} a minute` : ""}) goes only to answers. Change the model and limits in .env (Home lists the lines). The header shows how many this app has used today.
       </p>
     </div>
