@@ -169,3 +169,37 @@ def test_home_setup_checks_never_reveal_a_key(client):
     secrets = [v for k, v in (dotenv_values(ENV_FILE) if ENV_FILE.exists() else {}).items() if k.endswith("API_KEY") and v and len(v) > 8]
     body = json.dumps(s) + json.dumps(client.get("/api/health").json())
     assert not any(v in body for v in secrets)
+
+
+def test_pipelines_crud_api(client):
+    p = client.post("/api/pipelines", json={"name": "A", "board": {"nodes": [], "edges": []}, "config": {"dense": True}}).json()
+    assert any(x["id"] == p["id"] for x in client.get("/api/pipelines").json())
+    assert client.patch(f"/api/pipelines/{p['id']}", json={"name": "B"}).json()["name"] == "B"
+    client.delete(f"/api/pipelines/{p['id']}")
+    assert all(x["id"] != p["id"] for x in client.get("/api/pipelines").json())
+
+
+def test_board_run_is_saved(client, fake_llm):
+    """Every board run is saved as a `question` run with its chunks and trace, never as a chat session."""
+    config = {**client.get("/api/presets").json()[2]["config"], "generate": False}
+    sessions_before = len(client.get("/api/sessions").json())
+    evs = events(client.post("/api/experiments/run", json={"question": "What is section 80C?", "persona": "asha", "config": config,
+                                                           "pipeline_name": "A", "group_id": "g1"}))
+    saved = [e for e in evs if e["type"] == "saved"]
+    assert len(saved) == 1 and saved[0]["run"]["group_id"] == "g1"
+    light = next(r for r in client.get("/api/runs").json() if r["group_id"] == "g1")
+    assert light["kind"] == "question" and light["pipeline_name"] == "A" and "result" not in light
+    full = client.get(f"/api/runs/{light['id']}").json()
+    assert full["result"]["top"] and full["result"]["steps"] and full["question"] == "What is section 80C?"
+    assert len(client.get("/api/sessions").json()) == sessions_before
+    assert client.delete("/api/runs/group/g1").json()["deleted"] == 1
+
+
+def test_golden_run_is_saved(client):
+    config = client.get("/api/presets").json()[2]["config"]
+    evs = events(client.post("/api/experiments", json={"name": "Hybrid", "persona": "root", "config": config, "ids": ["G01"],
+                                                       "pipeline_name": "Hybrid", "group_id": "g2"}))
+    done = evs[-1]
+    assert done["type"] == "done" and done["saved"]["kind"] == "golden" and done["saved"]["group_id"] == "g2"
+    full = client.get(f"/api/runs/{done['saved']['id']}").json()
+    assert full["result"]["summary"]["questions"] == 1 and len(full["result"]["rows"]) == 1

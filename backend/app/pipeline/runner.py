@@ -130,7 +130,7 @@ def summarize(rows, k):
             "seconds": round(sum(r["ms"] for r in rows) / 1000, 1)}
 
 
-def run(config, persona="root", name="", ids=None):
+def run(config, persona="root", name="", ids=None, group_id=None, pipeline_id=None, pipeline_name=None):
     """Generator of events: one 'row' per question, then 'done' with the saved run."""
     engine = get_engine()
     cfg = PipelineConfig(**(config or {})).model_dump()
@@ -156,5 +156,9 @@ def run(config, persona="root", name="", ids=None):
         yield {"type": "row", "row": row}
     summary = summarize(rows, k)
     run_id = store.save_run(name or "untitled", persona, cfg, summary, rows)
+    saved = store.save_board_run(kind="golden", group_id=group_id or run_id, pipeline_id=pipeline_id,
+                                 pipeline_name=pipeline_name or name or "untitled", persona=persona, question=None,
+                                 config=cfg, result={"summary": summary, "rows": rows}, rid=run_id)
     yield {"type": "done", "run": {"id": run_id, "name": name or "untitled", "persona": persona,
-                                   "config": cfg, "summary": summary, "rows": rows}}
+                                   "config": cfg, "summary": summary, "rows": rows},
+           "saved": {k: v for k, v in saved.items() if k != "result"}}

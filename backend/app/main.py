@@ -16,7 +16,8 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from .engine import NotReady, get_engine
 from .indexes import get_lab
 from .pipeline.graph import build_graph
-from .routers import catalog, chat, chunks, data, experiments, lab, sessions, setup
+from . import store
+from .routers import catalog, chat, chunks, data, experiments, lab, runs, sessions, setup
 from .settings import CHECKPOINT_DB
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -26,6 +27,9 @@ for noisy in ("httpx", "httpx2", "google_genai.models", "google_genai._api_clien
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    moved = store.migrate_experiment_runs()           # golden runs saved before named pipelines existed
+    if moved:
+        logging.getLogger("rag").info("copied %d old experiment runs into the run history", moved)
     try:
         engine = await asyncio.to_thread(get_engine)  # chunks, Chroma, BM25, reranker, Act graph (~10 s)
         logging.getLogger("rag").info("engine ready in %ss: %d chunks", engine.load_seconds, len(engine.ids))
@@ -44,7 +48,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="TaxLens", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
-for module in (catalog, sessions, chat, chunks, experiments, lab, data, setup):
+for module in (catalog, sessions, chat, chunks, experiments, runs, lab, data, setup):
     app.include_router(module.router)
 
 
