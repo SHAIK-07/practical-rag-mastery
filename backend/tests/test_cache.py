@@ -68,7 +68,8 @@ def test_exact_llm_cache_makes_one_call(engine, fake_llm):
 def test_semantic_cache_answers_a_repeat_and_refuses_80d(client, engine, fake_llm):
     engine.kv.clear("semantic")
     cfg = {**PipelineConfig(semantic_cache=True).model_dump()}
-    ask = lambda q, persona="asha": events(client.post("/api/experiments/run", json={"question": q, "persona": persona, "config": cfg}))
+    ask = lambda q, persona="asha": [e for e in events(client.post("/api/experiments/run", json={"question": q, "persona": persona, "config": cfg}))
+                                     if e["type"] != "saved"]
     first = ask("What is the maximum deduction under section 80C?")
     assert first[-1]["type"] == "done" and first[-1]["turn"]["llm_calls"] == 1
     assert any(e["type"] == "step" and e["step"]["name"] == "Semantic cache · stored" for e in first)
@@ -87,7 +88,8 @@ def test_board_metrics_for_a_golden_question(client, engine):
     """A golden question run on the board ends with a metrics event that matches the runner's scoring."""
     q = next(g for g in runner.all_golden() if g["id"] == "G05")
     cfg = PipelineConfig(generate=False).model_dump()
-    evs = events(client.post("/api/experiments/run", json={"question": q["question"], "persona": "root", "config": cfg}))
+    evs = [e for e in events(client.post("/api/experiments/run", json={"question": q["question"], "persona": "root", "config": cfg}))
+           if e["type"] != "saved"]
     m = evs[-1]
     assert m["type"] == "metrics", m
     metrics = m["metrics"]

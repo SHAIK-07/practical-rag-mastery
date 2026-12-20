@@ -124,6 +124,8 @@ def test_board_run_retrieval_only_costs_nothing(client, fake_llm):
     fake_llm.calls.clear()
     sessions_before = len(client.get("/api/sessions").json())
     evs = events(client.post("/api/experiments/run", json={"question": "What is section 80C?", "persona": "asha", "config": config}))
+    assert evs[-1]["type"] == "saved"                                     # every board run ends in the run history
+    evs = evs[:-1]
     assert evs[0]["type"] == "thread" and evs[-1]["type"] == "done"
     assert evs[-1]["turn"]["llm_calls"] == 0 and fake_llm.calls == []
     assert evs[-1]["turn"]["answer"].startswith("**Retrieval only**")
