@@ -48,7 +48,7 @@ export function GoldenInput({ golden, ids, onIds, question, onQuestion, onEnter 
       )}
 
       {open && (
-        <div className="glass-strong absolute top-full left-0 z-50 mt-1.5 flex max-h-[70vh] w-[36rem] flex-col overflow-hidden rounded-xl animate-fade-in">
+        <div className="glass-strong absolute top-full left-0 z-50 mt-1.5 flex max-h-[70vh] w-[36rem] flex-col overflow-hidden rounded-xl bg-white/95! animate-fade-in">
           <div className="flex items-center gap-2 border-b border-stone-200 px-3 py-2">
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-stone-900">Golden questions</div>

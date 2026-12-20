@@ -526,7 +526,7 @@ function Board({ presets, personas, golden, onUsage }: Props) {
 
         {/* results sheet: every saved run, and the comparison of the picked ones */}
         {sheet && (
-          <div className="glass-strong absolute inset-x-0 bottom-0 z-30 flex h-[86%] flex-col overflow-hidden rounded-2xl bg-canvas/95! animate-fade-up">
+          <div className="glass-strong absolute inset-x-0 bottom-0 z-30 flex h-[86%] flex-col overflow-hidden rounded-2xl bg-canvas! animate-fade-up">
             <div className="flex items-center gap-3 border-b border-stone-200 px-5 py-3">
               <Icon name="flag" className="size-4 text-accent" />
               <div className="text-sm font-semibold text-stone-900">Results</div>

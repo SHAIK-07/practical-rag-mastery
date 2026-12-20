@@ -22,6 +22,8 @@ The project has three parts:
 
 > Educational project, **not tax advice**. Answers cite their sources; check them against the official documents.
 
+![TaxLens home page: what the app is, the numbers behind it, and a sample answer with its evidence quote](images/home.png)
+
 ---
 
 ## Why look at this
@@ -164,7 +166,7 @@ Every page has its own link, so you can share one: `http://localhost:5173/#/expe
 
 - **Home.** What the app is, how a question flows through the pipeline, and a **live setup check** of your machine: API key, data, index, models and today's Gemini usage, each with the command that fixes it. **Test key** asks Google whether your key works without generating anything. The backend starts even without a key: Home then says what to add, and Data, Guide and retrieval-only runs still work. It also starts on a fresh clone with no data: Chat, Experiments and Data then list the notebooks to run (00, 02, 03) with a Check again button, no restart needed.
 - **Chat.** Sessions with a persona (a taxpayer, another taxpayer, a CA advisor, an admin) and a pipeline. Answers stream with citation chips. **What happened** under each answer shows every step with its data. Sessions survive restarts (LangGraph SQLite checkpointer).
-- **Experiments.** A node-based board (React Flow): drag strategy blocks, connect them and run one question, lighting up each block as it runs. Or run the **golden set** and compare runs on source/evidence hit, precision, recall, MRR and NDCG. Retrieval-only runs cost **0 Gemini calls**. Run a golden question and a **metrics map** shows which retrieved chunks match the labelled ones, with precision@k, recall@k, MRR and NDCG worked out on the real numbers.
+- **Experiments.** Named pipelines, each built on a node-based board (React Flow): drag strategy blocks, connect them, and each block lights up as it runs. Run **your own question** on several pipelines to compare them side by side (what differs in their config, their answers, and which top-k chunks they share), or pick **golden questions** (one, several or all 12) to evaluate them on source/evidence hit, precision, recall, MRR and NDCG. Retrieval-only runs cost **0 Gemini calls**. Every run is saved in **Results**, grouped by day like chat sessions, so a pipeline built today can be compared with one from last week. A golden question also gets a **metrics map**: which retrieved chunks match the labelled ones, with each metric worked out on the real numbers.
 - **Data.** A step-by-step journey: documents → chunks → embeddings → indexes → hashes → cache → golden set. Each step shows how it is stored, how it is written and how it is read back, with a real record. The **Indexes** step runs one question through Flat kNN, IVF clusters, an HNSW layer graph, PQ, TF-IDF and BM25 on the real vectors, and animates the search path. The same view opens from the Dense/Sparse step of any chat trace. Underneath: every source file (with the original), its sha256 and chunks; each chunk's exact text; its 384-number embedding and neighbours; the manifest diff and duplicate chunks; every cache entry and its hits; and the golden set with the relevant chunk ids.
 - **Guide.** All 11 lessons, with **21 visual labs** above each study guide. Each lab is labelled:
   - **LIVE**: runs on the real index, for example the vector-space map, BM25 vs dense, RRF, the rerank reordering, a chunking comparison on a real Act section, the access-control view and the tax calculator.
@@ -172,6 +174,23 @@ Every page has its own link, so you can share one: `http://localhost:5173/#/expe
   - **ILLUSTRATIVE**: an animation of the idea, using example wording from the real run.
 
   Every flowchart in the guides is animated: click any step to see what it does, or press ▶ *Walk through*.
+
+### Screenshots
+
+<table>
+<tr>
+<td width="50%"><img src="images/chat-trace.png" alt="Chat: a cited answer and the trace of every step"><br><b>Chat.</b> A cited answer, and <i>What happened</i>: every step with its timing and data.</td>
+<td width="50%"><img src="images/experiments-board.png" alt="Experiments: a named pipeline built from blocks"><br><b>Experiments.</b> A named pipeline built from strategy blocks; each tab is a saved pipeline.</td>
+</tr>
+<tr>
+<td><img src="images/experiments-golden.png" alt="Results: two pipelines scored on the 12 golden questions"><br><b>Evaluate.</b> Two pipelines scored on the 12 golden questions, explained in plain words (hybrid + rerank MRR 0.61 vs dense 0.417).</td>
+<td><img src="images/experiments-compare.png" alt="Results: one question run on two pipelines, compared"><br><b>Compare.</b> One question on two pipelines: what differs, both answers, golden metrics, shared chunks.</td>
+</tr>
+<tr>
+<td><img src="images/data-hnsw.png" alt="Data: an HNSW search animated on the real vectors"><br><b>Data → Indexes.</b> One query walks the HNSW layers over the real 4,912 vectors, next to Chroma's own result.</td>
+<td><img src="images/guide-lab.png" alt="Guide: an interactive lab for ranking metrics"><br><b>Guide.</b> A lesson per notebook with visual labs; here, scoring a ranking yourself.</td>
+</tr>
+</table>
 
 **Gemini usage.** The free tier allows about 500 requests a day for `gemini-3.5-flash-lite`. The header shows the calls used today, and the pipeline panel shows the expected calls per question (naive RAG = 1; each query transformation, grader or router adds one).
 

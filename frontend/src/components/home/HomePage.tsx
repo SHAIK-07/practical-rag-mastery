@@ -6,7 +6,7 @@ import { api } from "../../api";
 import type { KeyTest, Setup, SetupCheck } from "../../types";
 import { LESSONS } from "../guide/lessons";
 import { CodeBlock } from "../CodeBlock";
-import { Icon } from "../Icon";
+import { Icon, IconTile } from "../Icon";
 import { Spinner } from "../ui";
 
 type Tab = "chat" | "experiments" | "data" | "guide";
@@ -23,15 +23,41 @@ export function HomePage({ offline, onTab, onRetry }: { offline: string; onTab: 
   useEffect(() => { if (!offline) load(); }, [offline, load]);
   const down = offline || error;
   const todo = setup?.checks.filter((c) => c.required && c.status !== "ok").length ?? 0;
+  // a ready machine reads the story first; anything missing keeps the setup steps near the top
+  const setupLast = !down && !!setup?.ready;
+  const setupSection = <SetupSection down={!!down} setup={setup} todo={todo} offline={offline} error={error} loading={loading} load={load} onRetry={onRetry} />;
 
   return (
     <div className="glass h-full overflow-y-auto rounded-2xl">
       <div className="mx-auto max-w-6xl space-y-12 px-6 py-10 lg:px-10">
         <Hero setup={setup} down={!!down} todo={todo} onTab={onTab} />
+        <Section eyebrow="Why it's built this way" title="The patterns that matter once RAG leaves the demo"
+          sub="Each one is in the code and measured on the same golden questions, not just described.">
+          <Highlights />
+        </Section>
         <Section eyebrow="How it works" title="What happens when you ask a question"
           sub="Every box is a real step in the app's LangGraph pipeline. Each one can be switched on or off, and the trace under every answer shows what it did.">
           <Flow />
         </Section>
+        {!setupLast && setupSection}
+        <Section eyebrow="The curriculum" title="Eleven notebooks, one real result each"
+          sub="Each lesson in the Guide pairs a notebook with its study guide and visual labs. The line under each title is what our run measured.">
+          <Curriculum />
+        </Section>
+        <Section eyebrow="Inside the app" title="Four tabs, one knowledge base" sub="All four work on the same knowledge base of real, official documents, and none of them needs an account.">
+          <Tour onTab={onTab} />
+        </Section>
+        {setupLast && setupSection}
+        <Stack models={setup?.models} />
+      </div>
+    </div>
+  );
+}
+
+function SetupSection({ down, setup, todo, offline, error, loading, load, onRetry }: {
+  down: boolean; setup: Setup | null; todo: number; offline: string; error: string; loading: boolean; load: (retry?: boolean) => void; onRetry: () => void;
+}) {
+  return (
         <Section eyebrow="Get it running" title={down ? "Set up this machine" : setup?.ready ? "Everything is in place" : `${todo} thing${todo === 1 ? "" : "s"} to set up`}
           sub="Left: the four steps for a fresh copy. Right: a live check of this machine, with the command that fixes each item.">
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
@@ -41,12 +67,6 @@ export function HomePage({ offline, onTab, onRetry }: { offline: string; onTab: 
               : <div className="flex items-center justify-center rounded-xl card p-8 ring-1 ring-stone-200"><Spinner /></div>}
           </div>
         </Section>
-        <Section eyebrow="Inside the app" title="Four tabs, one knowledge base" sub="All four work on the same knowledge base of real, official documents, and none of them needs an account.">
-          <Tour onTab={onTab} />
-        </Section>
-        <Stack models={setup?.models} />
-      </div>
-    </div>
   );
 }
 
@@ -120,21 +140,24 @@ function SampleAnswer() {
 
 function Stats({ setup }: { setup: Setup | null }) {
   const c = setup?.counts;
-  const items: [string, string][] = [
-    [c ? c.documents.toLocaleString("en-IN") : "500+", "official documents"],
-    [c ? c.chunks.toLocaleString("en-IN") : "4,912", "searchable chunks"],
-    [c ? String(c.act_sections) : "479", "Act sections in the citation graph"],
-    [c ? String(c.notebooks) : "11", "notebooks"],
-    [String(LAB_COUNT), "visual labs"],
-    [c ? String(c.golden) : "13", "golden test questions"],
+  const items: [string, string, string][] = [
+    ["file", c ? c.documents.toLocaleString("en-IN") : "500+", "official documents"],
+    ["layers", c ? c.chunks.toLocaleString("en-IN") : "4,912", "searchable chunks"],
+    ["network", c ? String(c.act_sections) : "479", "Act sections in the citation graph"],
+    ["book", c ? String(c.notebooks) : "11", "notebooks"],
+    ["sparkle", String(LAB_COUNT), "visual labs"],
+    ["target", c ? String(c.golden) : "13", "golden test questions"],
   ];
   return (
-    <dl className="mt-8 grid grid-cols-3 gap-x-6 gap-y-4 border-t border-stone-200 pt-5">
-      {items.map(([v, l]) => (
-        <div key={l}>
-          <dt className="sr-only">{l}</dt>
-          <dd className="font-mono text-lg font-semibold tabular-nums text-stone-900">{v}</dd>
-          <dd className="text-2xs leading-snug text-stone-500">{l}</dd>
+    <dl className="mt-8 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+      {items.map(([icon, v, l]) => (
+        <div key={l} className="card flex items-center gap-3 rounded-xl px-3 py-2.5 ring-1 ring-stone-200">
+          <IconTile name={icon} size="sm" />
+          <div className="min-w-0">
+            <dt className="sr-only">{l}</dt>
+            <dd className="font-mono text-base font-semibold leading-tight tabular-nums text-stone-900">{v}</dd>
+            <dd className="text-2xs leading-snug text-stone-500">{l}</dd>
+          </div>
         </div>
       ))}
     </dl>
@@ -151,6 +174,84 @@ function Section({ eyebrow, title, sub, children }: { eyebrow: string; title: st
       </div>
       {children}
     </section>
+  );
+}
+
+// ------------------------------------------------------------------ highlights
+// Every figure here is a measured result from the notebooks or the app's tests (see the README and docs/concepts).
+const HIGHLIGHTS: { icon: string; title: string; text: string; figure: string }[] = [
+  { icon: "network", title: "One graph, every pipeline", figure: "11 presets",
+    text: "A single LangGraph graph runs every strategy. Each node reads the pipeline's config and skips what is switched off." },
+  { icon: "shield", title: "Access control inside retrieval", figure: "0 leaks · 13 questions × 4 users",
+    text: "Filters run inside BM25 and vector search, before ranking, so a private return never reaches the prompt." },
+  { icon: "target", title: "A golden set with proof", figure: "13 questions, every quote checked",
+    text: "Every expected answer quotes a downloaded official document, and a check fails if the quote isn't there." },
+  { icon: "ruler", title: "Numbers pinned by tests", figure: "MRR 0.449 → 0.61 with rerank",
+    text: "The app's experiment runner reproduces the notebooks exactly, and pytest fails if a change moves the scores." },
+  { icon: "layers", title: "A trace of every step", figure: "streamed over SSE",
+    text: "Scores, filters, reranks, tokens and LLM calls appear under each answer as the step runs." },
+  { icon: "scale", title: "Honest trade-offs", figure: "−28% tokens, evidence 10 → 8 of 12",
+    text: "Compression saved tokens but lost evidence, and no query rewrite beat the baseline. The guides show both." },
+];
+
+function Highlights() {
+  return (
+    <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+      {HIGHLIGHTS.map((h) => (
+        <div key={h.title} className="card flex flex-col rounded-xl p-4 ring-1 ring-stone-200">
+          <div className="flex items-center gap-3">
+            <IconTile name={h.icon} tone="bg-accent/10 text-accent" />
+            <div className="text-sm font-semibold text-stone-900">{h.title}</div>
+          </div>
+          <p className="mt-2.5 text-small leading-relaxed text-stone-600">{h.text}</p>
+          <div className="mt-auto pt-3">
+            <span className="inline-block rounded-md bg-stone-100 px-2 py-0.5 font-mono text-2xs font-medium text-stone-700">{h.figure}</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ curriculum
+// Titles and results as in the README's curriculum table (real numbers from our runs).
+const COURSE: Record<string, [string, string]> = {
+  "00_setup_and_data": ["Setup & real data", "~520 official documents; 13 golden questions with verified quotes"],
+  "01_naive_rag": ["Naive RAG", "A stale FAQ said ₹50,000 while the Act says ₹75,000"],
+  "02_document_parsing_and_chunking": ["Parsing & chunking", "531 of 536 Act sections found; every chunk knows its section"],
+  "03_embeddings_and_hybrid_search": ["Embeddings & hybrid search", "6 models benchmarked; hybrid@8 finds the evidence for 10 of 12"],
+  "04_query_transformations": ["Query transformations", "No rewrite beat the baseline here; invented filters hurt"],
+  "05_reranking_and_compression": ["Reranking & context", "−28% tokens, evidence 10 → 8 of 12: a measured trade-off"],
+  "06_rag_evaluation": ["Evaluation", "MRR 0.449 → 0.61 with rerank; RAGAS faithfulness 1.0"],
+  "07_langgraph_agentic_rag": ["Agentic RAG", "Tax calculator: ₹14 lakh → ₹81,900 under the new regime"],
+  "08_advanced_langgraph_patterns": ["Advanced LangGraph", "Out-of-corpus question: one rewrite, then a correct refusal"],
+  "09_production_pipeline_and_rbac": ["Production & RBAC", "0 leaks across 13 questions × 4 users"],
+  "10_caching_and_incremental_indexing": ["Caching & incremental indexing", "One edited chunk → 1 embedding instead of 4,912"],
+};
+
+function Curriculum() {
+  const open = (lesson?: string) => { location.hash = lesson ? `#/guide/${encodeURIComponent(lesson)}` : "#/guide"; };
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {Object.entries(LESSONS).filter(([id]) => COURSE[id]).map(([id, m], i) => (
+        <button key={id} type="button" onClick={() => open(id)} className="card group flex flex-col rounded-xl p-3.5 text-left ring-1 ring-stone-200">
+          <div className="flex items-start gap-2.5">
+            <IconTile name={m.icon} size="sm" />
+            <span className="mt-1 font-mono text-2xs font-semibold text-stone-400">{String(i).padStart(2, "0")}</span>
+            <span className="mt-0.5 min-w-0 text-small font-semibold leading-snug text-stone-900">{COURSE[id][0]}</span>
+          </div>
+          <span className="mt-2 text-xs leading-relaxed text-stone-600">{COURSE[id][1]}</span>
+          <span className="mt-auto flex items-center gap-1 pt-3 text-2xs font-medium text-stone-400 transition group-hover:text-accent">
+            {m.labs.length} lab{m.labs.length === 1 ? "" : "s"} · open lesson<Icon name="arrowright" className="size-3" />
+          </span>
+        </button>
+      ))}
+      <button type="button" onClick={() => open()} className="glass-subtle flex flex-col justify-center rounded-xl p-3.5 text-left ring-1 ring-stone-200 transition hover:ring-accent/40">
+        <span className="text-small font-semibold text-stone-900">The whole journey</span>
+        <span className="mt-1 text-xs text-stone-500">The Guide's overview: every lesson and what it adds to the pipeline.</span>
+        <span className="mt-3 flex items-center gap-1 text-2xs font-medium text-accent">Open the Guide<Icon name="arrowright" className="size-3" /></span>
+      </button>
+    </div>
   );
 }
 
@@ -325,21 +426,21 @@ function Offline({ message, onRetry }: { message: string; onRetry: () => void })
 }
 
 // ------------------------------------------------------------------ tour
-const TOUR: { tab: Tab; title: string; icon: ReactNode; text: string; points: string[] }[] = [
+const TOUR: { tab: Tab; title: string; icon: string; text: string; points: string[] }[] = [
   { tab: "chat", title: "Chat",
-    icon: <path d="M4 5h16v11H9l-5 4V5Z" />,
+    icon: "chat",
     text: "Ask in plain English as one of four people: two taxpayers, a CA advisor or an admin. Answers stream in with citations.",
     points: ["Open “What happened” to see every step: scores, filters, reranks, tokens", "Pick a pipeline, from naive RAG to agentic", "Sessions survive restarts (LangGraph + SQLite)"] },
   { tab: "experiments", title: "Experiments",
-    icon: <><rect x="3" y="4" width="6" height="6" rx="1.5" /><rect x="15" y="4" width="6" height="6" rx="1.5" /><rect x="9" y="15" width="6" height="6" rx="1.5" /><path d="M9 7h6M6 10l5 5M18 10l-5 5" /></>,
-    text: "Build a pipeline from blocks on a canvas, run one question or the whole golden set, and compare runs.",
-    points: ["Precision, recall, MRR and NDCG, drawn on a metrics map", "Retrieval-only runs cost 0 Gemini calls", "Saved runs side by side"] },
+    icon: "flask",
+    text: "Build named pipelines from blocks, run your own question on several to compare them, or score them on the golden questions.",
+    points: ["Precision, recall, MRR and NDCG, drawn on a metrics map", "Retrieval-only runs cost 0 Gemini calls", "Every run saved, compared side by side"] },
   { tab: "data", title: "Data",
-    icon: <><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" /></>,
+    icon: "database",
     text: "Follow the knowledge base step by step: documents, chunks, embeddings, indexes, hashes, caches and the golden set.",
     points: ["Six indexes animated: Flat, IVF, HNSW, PQ, TF-IDF, BM25", "How each step is stored, written and read back", "Cache keys per user, and why they differ"] },
   { tab: "guide", title: "Guide",
-    icon: <path d="M4 5c3-1.5 5.5-1.5 8 0v14c-2.5-1.5-5-1.5-8 0V5ZM12 5c2.5-1.5 5-1.5 8 0v14c-3-1.5-5.5-1.5-8 0" />,
+    icon: "book",
     text: `One lesson per notebook, eleven in all, with ${LAB_COUNT} visual labs and animated diagrams.`,
     points: ["LIVE labs run on the real index", "Click any diagram step to see what it does", "What to try when a number is bad"] },
 ];
@@ -350,9 +451,7 @@ function Tour({ onTab }: { onTab: (t: Tab) => void }) {
       {TOUR.map((t) => (
         <button key={t.tab} type="button" onClick={() => onTab(t.tab)}
           className="group flex flex-col rounded-xl card p-4 text-left ring-1 ring-stone-200 transition hover:ring-stone-300">
-          <span className="flex size-9 items-center justify-center rounded-lg bg-stone-100 text-stone-700">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden>{t.icon}</svg>
-          </span>
+          <IconTile name={t.icon} size="lg" tone="bg-accent/10 text-accent" />
           <span className="mt-3 text-[15px] font-semibold text-stone-900">{t.title}</span>
           <span className="mt-1 text-small leading-relaxed text-stone-600">{t.text}</span>
           <ul className="mt-3 space-y-1.5">
@@ -368,7 +467,7 @@ function Tour({ onTab }: { onTab: (t: Tab) => void }) {
 function Stack({ models }: { models?: Setup["models"] }) {
   const items = ["LangGraph", "LangChain", "FastAPI", "React 19 + Vite", "Tailwind CSS v4", "React Flow", "Chroma (HNSW)", "fastembed · bge-small", "rank-bm25", "FlashRank", models?.llm ?? "Gemini", "RAGAS", "SQLite"];
   return (
-    <div className="border-t border-stone-200 pt-6">
+    <div className="card rounded-xl p-4 ring-1 ring-stone-200">
       <div className="text-xs font-medium text-stone-500">Built with</div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {items.map((s) => <span key={s} className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-2xs text-stone-700">{s}</span>)}

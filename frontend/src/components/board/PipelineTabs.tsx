@@ -90,7 +90,7 @@ export function RunOnPicker({ pipelines, chosen, onChange, costOf }: {
         <Icon name="chevron" className={`size-3 shrink-0 text-stone-400 transition-transform ${open ? "-rotate-90" : "rotate-90"}`} />
       </button>
       {open && (
-        <div role="listbox" aria-multiselectable className="glass-strong absolute top-full right-0 z-50 mt-1.5 w-72 rounded-xl p-1.5 animate-fade-in">
+        <div role="listbox" aria-multiselectable className="glass-strong absolute top-full right-0 z-50 mt-1.5 w-72 rounded-xl bg-white/95! p-1.5 animate-fade-in">
           <div className="px-2 pt-1 pb-1.5 text-2xs text-stone-500">Tick several to run the same question on each and compare them.</div>
           {pipelines.map((p) => {
             const on = chosen.includes(p.id);
