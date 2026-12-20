@@ -205,3 +205,10 @@ def test_golden_run_is_saved(client):
     assert done["type"] == "done" and done["saved"]["kind"] == "golden" and done["saved"]["group_id"] == "g2"
     full = client.get(f"/api/runs/{done['saved']['id']}").json()
     assert full["result"]["summary"]["questions"] == 1 and len(full["result"]["rows"]) == 1
+
+
+def test_clear_run_history(client):
+    client.post("/api/pipelines", json={"name": "keep me", "board": {}, "config": {}})
+    assert client.delete("/api/runs").status_code == 200
+    assert client.get("/api/runs").json() == []
+    assert any(p["name"] == "keep me" for p in client.get("/api/pipelines").json())    # pipelines are not runs

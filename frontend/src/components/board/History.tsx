@@ -4,7 +4,7 @@ import type { ExperimentRun, GoldenMetrics, Pipeline, RunFull, RunLight } from "
 import { fmtNum } from "../DataView";
 import { Icon } from "../Icon";
 import { CompareQuestion, type QuestionColumn } from "./CompareQuestion";
-import type { LiveRun } from "./live";
+import type { EvalTarget, LiveRun } from "./live";
 import { Compare, HowToRead, ago } from "./Results";
 
 /** One entry of the history: a saved run, or a question run still streaming. */
@@ -54,7 +54,7 @@ function itemLine(i: Item) {
 const DOT = { running: "animate-pulse bg-accent", done: "bg-emerald-500", error: "bg-red-500" };
 
 /** The Results sheet: every run on the left (grouped like chat sessions), the comparison of the picked ones on the right. */
-export function RunHistory({ history, live, pipelines, openGroup, onOpenGroup, onDeletedGroup, onOpenMap, progress, k }: {
+export function RunHistory({ history, live, pipelines, openGroup, onOpenGroup, onDeletedGroup, onOpenMap, onEvaluate, busy, progress, k }: {
   history: RunLight[];
   live: LiveRun[];
   pipelines: Pipeline[];
@@ -62,6 +62,8 @@ export function RunHistory({ history, live, pipelines, openGroup, onOpenGroup, o
   onOpenGroup: (gid: string) => void;
   onDeletedGroup: (gid: string) => void;
   onOpenMap: (m: GoldenMetrics) => void;
+  onEvaluate: (t: EvalTarget[]) => void;
+  busy: boolean;
   progress?: ReactNode;
   k: number;
 }) {
@@ -127,7 +129,7 @@ export function RunHistory({ history, live, pipelines, openGroup, onOpenGroup, o
   return (
     <div className="flex min-h-0 flex-1">
       <aside className="w-64 shrink-0 overflow-y-auto border-r border-stone-200 p-3 xl:w-72">
-        {groups.length === 0 && <div className="px-1 text-xs leading-relaxed text-stone-500">No runs yet. Type a question and press <b>Run</b>, or press <b>Golden set</b>.</div>}
+        {groups.length === 0 && <div className="px-1 text-xs leading-relaxed text-stone-500">No runs yet. Type your own question (to compare pipelines) or pick <b>Golden</b> questions (to evaluate them), then press <b>Run</b>.</div>}
         {(["Today", "Yesterday", "Earlier"] as const).map((label) => {
           const inDay = groups.filter((g) => day(g.items[0].created) === label);
           if (!inDay.length) return null;
@@ -196,13 +198,13 @@ export function RunHistory({ history, live, pipelines, openGroup, onOpenGroup, o
             {questionCols.length > 0 && (
               <section className="space-y-2">
                 {goldenRuns.length + (goldenLoading ? 1 : 0) > 0 && <h3 className="text-sm font-semibold text-stone-900">Question runs</h3>}
-                <CompareQuestion columns={questionCols} pipelines={pipelines} onOpenMap={onOpenMap} />
+                <CompareQuestion columns={questionCols} pipelines={pipelines} onOpenMap={onOpenMap} onEvaluate={onEvaluate} busy={busy} />
               </section>
             )}
             {(goldenRuns.length > 0 || goldenLoading) && (
               <section className="space-y-4">
                 {questionCols.length > 0 && <h3 className="text-sm font-semibold text-stone-900">Golden set runs</h3>}
-                <HowToRead k={goldenRuns[0]?.summary.k ?? k} />
+                <HowToRead k={goldenRuns[0]?.summary.k ?? k} n={goldenRuns[0]?.summary.questions ?? 12} />
                 {goldenLoading && !goldenRuns.length ? <div className="text-xs text-stone-500">Loading…</div> : <Compare runs={goldenRuns} onOpen={onOpenMap} />}
               </section>
             )}

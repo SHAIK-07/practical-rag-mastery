@@ -6,13 +6,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { api, streamPost } from "../api";
 import type { Citation, Config, ExperimentRow, Golden, GoldenMetrics, Param, Persona, Pipeline, Preset, RunLight, StreamEvent } from "../types";
 import { BLOCK, BLOCKS, bestPerRow, blocksForStep, compile, filterSummary, fromBoard, fromConfig, layout, link, makeNode, toBoard, validLink, type BlockNode } from "./board/blocks";
-import { applyLive, newGroupId, startLive, type LiveRun } from "./board/live";
+import { applyLive, newGroupId, startLive, type EvalTarget, type LiveRun } from "./board/live";
 import { PipelineTabs, RunOnPicker } from "./board/PipelineTabs";
 import { BlockView, FlowEdgeView, ICON_TONE, type FlowEdge } from "./board/BoardParts";
 import { Icon, IconTile } from "./Icon";
 import { RunHistory } from "./board/History";
-import { CLASSICS, RowsTable } from "./board/Results";
-import { GoldenPicker } from "./GoldenPicker";
+import { GoldenInput } from "./board/GoldenInput";
+import { RowsTable } from "./board/Results";
 import { Markdown } from "./Markdown";
 import { MetricsCard, MetricsModal } from "./metrics/MetricsMap";
 import { ParamControl } from "./PipelineBuilder";
@@ -70,7 +70,9 @@ function Board({ presets, personas, golden, onUsage }: Props) {
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const savedBoard = useRef("");                       // the active pipeline's board as last saved, to skip saves that change nothing
   const booted = useRef(false);
-  const isGolden = useMemo(() => golden.some((g) => g.question.trim().toLowerCase() === question.trim().toLowerCase()), [golden, question]);
+  const [goldenIds, setGoldenIds] = useState<string[]>([]);
+  const scoredIds = goldenIds.filter((id) => golden.find((g) => g.id === id)?.eval_type !== "out_of_scope");
+  const evaluating = goldenIds.length > 1;          // two or more golden questions: score retrieval on each
   const flow = useReactFlow<BlockNode, FlowEdge>();
   const wrapper = useRef<HTMLDivElement>(null);
 
@@ -84,12 +86,13 @@ function Board({ presets, personas, golden, onUsage }: Props) {
     }
     return n;
   }, [catalog]);
-  const goldenCallsFor = useCallback((cfg: Config) => catalog
-    ? catalog.strategies.filter((s) => s.stage === "Query" && s.key !== "rewrite_followup" && cfg[s.key] === true).reduce((n, s) => n + s.llm_calls, 0) * 12 : 0, [catalog]);
+  const queryCallsFor = useCallback((cfg: Config) => catalog       // LLM calls of the query step alone (what a golden evaluation spends)
+    ? catalog.strategies.filter((s) => s.stage === "Query" && s.key !== "rewrite_followup" && cfg[s.key] === true).reduce((n, s) => n + s.llm_calls, 0) : 0, [catalog]);
   const configOf = useCallback((p: Pipeline) => (p.id === activeId ? config : p.config), [activeId, config]);
   const targets = pipelines.filter((p) => runOn.includes(p.id));
-  const llmPerQuestion = targets.reduce((n, p) => n + llmFor(configOf(p)), 0);
-  const goldenCalls = targets.reduce((n, p) => n + goldenCallsFor(configOf(p)), 0);
+  const runCalls = evaluating
+    ? targets.reduce((n, p) => n + queryCallsFor(configOf(p)) * scoredIds.length, 0)
+    : targets.reduce((n, p) => n + llmFor(configOf(p)), 0);
   const anyRunning = run.running || live.some((r) => r.running) || !!goldenRun.label;
 
   // named pipelines live on the server; the first visit turns this browser's old board into "My pipeline"
@@ -159,14 +162,6 @@ function Board({ presets, personas, golden, onUsage }: Props) {
     if (type) addBlock(type, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
   };
   const canvas = () => ({ width: wrapper.current?.clientWidth ?? 1000, height: wrapper.current?.clientHeight ?? 700 });
-  const loadPreset = (id: string) => {
-    const p = presets.find((x) => x.id === id);
-    if (!p) return;
-    const board = fromConfig(p.config, defaults, canvas());
-    setNodes(board.nodes); setEdges(board.edges); setSelectedId(null);
-    setRun({ running: false, answer: "", citations: [] });
-    window.setTimeout(() => flow.fitView(FIT), 50);
-  };
   const arrange = () => {
     setNodes((ns) => { const c = canvas(); return layout(ns, bestPerRow(ns, c.width, c.height)); });
     window.setTimeout(() => flow.fitView(FIT), 50);
@@ -278,8 +273,9 @@ function Board({ presets, personas, golden, onUsage }: Props) {
     onUsage();
   };
   const runQuestion = () => {
-    const q = question.trim();
-    if (!q || run.running || live.some((r) => r.running)) return;
+    if (evaluating) { evaluate(targets.map((p) => ({ pipeline_id: p.id, name: p.name, config: configOf(p) })), scoredIds); return; }
+    const q = goldenIds.length === 1 ? golden.find((g) => g.id === goldenIds[0])?.question ?? "" : question.trim();
+    if (!q || anyRunning) return;
     if (!targets.length) { setHint("Tick at least one pipeline in Run on"); return; }
     if (targets.some((p) => p.id === activeId) && problems.length) { setHint(problems[0]); return; }
     const groupId = newGroupId();
@@ -311,9 +307,9 @@ function Board({ presets, personas, golden, onUsage }: Props) {
 
   // ---------------------------------------------------------------- golden set
   type Meta = { pipeline_id: string | null; pipeline_name: string; group_id: string };
-  const runGolden = async (cfg: Config, label: string, meta: Meta) => {
+  const runGolden = async (cfg: Config, label: string, meta: Meta, ids?: string[]) => {
     setGoldenRun({ label, rows: [], total: 0 });
-    await streamPost("/api/experiments", { name: label, persona: "root", config: cfg, ...meta }, (e) => {
+    await streamPost("/api/experiments", { name: label, persona: "root", config: cfg, ids, ...meta }, (e) => {
       if (e.type === "start") setGoldenRun((g) => ({ ...g, total: e.questions }));
       else if (e.type === "row") setGoldenRun((g) => ({ ...g, rows: [...g.rows, e.row] }));
       else if (e.type === "done" && "run" in e) {
@@ -322,23 +318,15 @@ function Board({ presets, personas, golden, onUsage }: Props) {
       else if (e.type === "error") setGoldenRun((g) => ({ ...g, error: e.message }));
     });
   };
-  const goldenBoard = async () => {
-    if (!targets.length) { setHint("Tick at least one pipeline in Run on"); return; }
-    if (targets.some((p) => p.id === activeId) && problems.filter((p) => !p.includes("Answer")).length) { setHint(problems[0]); return; }
+  /** Score pipelines on golden questions (all of them when `ids` is left out), one pipeline after another, as one entry. */
+  const evaluate = async (list: EvalTarget[], ids?: string[]) => {
+    if (anyRunning) return;
+    if (!list.length) { setHint("Tick at least one pipeline in Run on"); return; }
+    if (list.some((t) => t.pipeline_id === activeId) && problems.filter((p) => !p.includes("Answer")).length) { setHint(problems[0]); return; }
     const groupId = newGroupId();
     setSheet(true); setOpenGroup(groupId);
-    for (const p of targets) await runGolden(configOf(p), p.name, { pipeline_id: p.id, pipeline_name: p.name, group_id: groupId });
+    for (const t of list) await runGolden(t.config, t.name, { pipeline_id: t.pipeline_id, pipeline_name: t.name, group_id: groupId }, ids);
     setGoldenRun((g) => ({ ...g, label: null })); onUsage();
-  };
-  const goldenClassics = async () => {
-    const groupId = newGroupId();
-    setOpenGroup(groupId);
-    for (const id of CLASSICS) {
-      const p = presets.find((x) => x.id === id);
-      const name = `${p?.label} @${config.top_k}`;
-      if (p) await runGolden({ ...p.config, top_k: config.top_k }, name, { pipeline_id: null, pipeline_name: name, group_id: groupId });
-    }
-    setGoldenRun((g) => ({ ...g, label: null }));
   };
 
   // ---------------------------------------------------------------- inspector data
@@ -356,26 +344,18 @@ function Board({ presets, personas, golden, onUsage }: Props) {
     <div className="flex h-full min-h-0 flex-col gap-2.5">
       {/* toolbar */}
       <div className="glass relative z-20 flex shrink-0 flex-wrap items-center gap-2 rounded-2xl px-3 py-2">
-        <div className="w-48"><Select size="sm" value="" placeholder="Load a preset here…" menuWidth={320} onChange={loadPreset}
-          options={presets.map((p) => ({ value: p.id, label: p.label, description: p.about }))} /></div>
         <button type="button" onClick={arrange} className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-stone-600 transition hover:bg-stone-100"><Icon name="grid" className="size-3.5" />Arrange</button>
         <button type="button" onClick={clear} className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-stone-600 transition hover:bg-stone-100"><Icon name="x" className="size-3.5" />Clear</button>
         <div className="mx-1 h-5 w-px bg-black/10" />
         <div className="w-44"><Select size="sm" value={persona} onChange={setPersona} menuWidth={280} options={personaOptions(personas)} /></div>
-        <div className="relative flex min-w-64 flex-1 items-center rounded-lg card ring-1 ring-stone-200 focus-within:ring-2 focus-within:ring-accent/40">
-          <GoldenPicker golden={golden} onPick={setQuestion} className="ml-0.5 h-7" />
-          <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runQuestion()}
-            placeholder="Test question for the board…" className="min-w-0 flex-1 bg-transparent px-2 py-1.5 text-sm outline-none" />
-        </div>
+        <GoldenInput golden={golden} ids={goldenIds} onIds={setGoldenIds} question={question} onQuestion={setQuestion} onEnter={runQuestion} />
         <RunOnPicker pipelines={pipelines} chosen={runOn} onChange={setRunOn} costOf={(p) => llmFor(configOf(p))} />
-        <button type="button" onClick={runQuestion} disabled={anyRunning || !question.trim() || !targets.length}
+        <button type="button" onClick={runQuestion} disabled={anyRunning || (!goldenIds.length && !question.trim()) || !targets.length}
+          title={evaluating ? `score retrieval on ${scoredIds.length} golden questions for each ticked pipeline` : goldenIds.length ? "run the golden question and score it" : "run your question on each ticked pipeline to compare them"}
           className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40">
-          {run.running || live.some((r) => r.running) ? <Spinner className="border-white/40 border-t-white" /> : <svg viewBox="0 0 24 24" className="size-3" fill="currentColor" aria-hidden><path d="M7 5v14l12-7z" /></svg>} Run
-          <span className="rounded bg-white/20 px-1.5 text-2xs">{llmPerQuestion} LLM</span>
-        </button>
-        <button type="button" onClick={goldenBoard} disabled={anyRunning || !targets.length}
-          className="flex items-center gap-1.5 rounded-lg btn-secondary px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-300 transition hover:bg-white disabled:opacity-40">
-          <Icon name="flag" className="size-3.5" />Golden set <span className="text-2xs font-normal text-stone-500">{goldenCalls ? `${goldenCalls} LLM` : "free"}</span>
+          {anyRunning ? <Spinner className="border-white/40 border-t-white" /> : <svg viewBox="0 0 24 24" className="size-3" fill="currentColor" aria-hidden><path d="M7 5v14l12-7z" /></svg>}
+          {evaluating ? "Evaluate" : "Run"}
+          <span className="rounded bg-white/20 px-1.5 text-2xs">{runCalls ? `${runCalls} LLM` : "free"}</span>
         </button>
         <button type="button" onClick={() => setSheet(!sheet)}
           className={`rounded-lg px-3 py-1.5 text-xs font-medium ring-1 transition ${sheet ? "bg-stone-900 text-white ring-stone-900" : "btn-secondary text-stone-600 ring-stone-300 hover:bg-white"}`}>
@@ -486,7 +466,7 @@ function Board({ presets, personas, golden, onUsage }: Props) {
                 <p className="text-xs leading-relaxed text-stone-500">
                   Build a pipeline on the board (each tab above it is a named pipeline), type a question and press <b>Run</b>.
                   Each block lights up with what it did; click one to see its details. Tick several pipelines in <b>Run on</b> to
-                  compare them on the same question. <b>Golden set</b> scores them on the 12 golden questions. Every run is saved in <b>Results</b>.
+                  compare them on your own question, or pick <b>Golden</b> questions to evaluate them against known answers. Every run is saved in <b>Results</b>.
                 </p>
               )}
               {run.question && <div className="rounded-2xl rounded-br-md bg-accent px-3 py-2 text-small text-white">{run.question}</div>}
@@ -527,7 +507,7 @@ function Board({ presets, personas, golden, onUsage }: Props) {
                     className="btn-secondary shrink-0 rounded-md px-2 py-1 text-2xs font-semibold text-accent ring-1 ring-stone-300">Open</button>
                 </div>
               )}
-              {!run.running && !run.metrics && isGolden && (
+              {!run.running && !run.metrics && goldenIds.length === 1 && (
                 <div className="rounded-2xl bg-sky-50/70 px-3 py-2 text-2xs text-sky-800 ring-1 ring-sky-200">
                   Golden question: after the run you get precision@k, recall@k, MRR and NDCG against its labelled chunks.
                 </div>
@@ -551,21 +531,26 @@ function Board({ presets, personas, golden, onUsage }: Props) {
               <Icon name="flag" className="size-4 text-accent" />
               <div className="text-sm font-semibold text-stone-900">Results</div>
               <span className="hidden text-2xs text-stone-500 lg:inline">every run is saved here: open one, or tick runs from different entries to compare them</span>
-              <button type="button" onClick={goldenClassics} disabled={anyRunning}
-                className="ml-auto rounded-lg btn-secondary px-3 py-1 text-xs font-medium text-stone-700 ring-1 ring-stone-300 transition hover:bg-white disabled:opacity-40">
-                Golden set on the 4 classics
+              <button type="button" disabled={anyRunning || !history.length}
+                onClick={async () => {
+                  if (!window.confirm(`Delete all ${history.length} runs from the history? Your pipelines stay.`)) return;
+                  await api.clearRuns().catch(() => {});
+                  setHistory([]); setLive([]); setOpenGroup(null);
+                }}
+                className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-stone-600 transition hover:bg-red-50 hover:text-red-700 disabled:opacity-40">
+                <Icon name="x" className="size-3.5" />Clear history
               </button>
               <button type="button" aria-label="close results" onClick={() => setSheet(false)} className="flex size-7 items-center justify-center rounded-full bg-black/5 text-stone-500 hover:bg-black/10"><Icon name="x" className="size-3.5" /></button>
             </div>
             <RunHistory history={history} live={live} pipelines={pipelines} openGroup={openGroup} k={Number(config.top_k)}
-              onOpenGroup={setOpenGroup} onOpenMap={setMapOf}
+              onOpenGroup={setOpenGroup} onOpenMap={setMapOf} busy={anyRunning} onEvaluate={(list) => evaluate(list)}
               onDeletedGroup={(gid) => { setHistory((h) => h.filter((r) => r.group_id !== gid)); setLive((l) => l.filter((r) => r.groupId !== gid)); if (gid === openGroup) setOpenGroup(null); }}
               progress={<>
                 {goldenRun.error && <div className="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">{goldenRun.error}</div>}
                 {goldenRun.label && (
                   <section>
                     <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-600">
-                      <Spinner /><b>Golden set on {goldenRun.label}</b> · {goldenRun.rows.length} of {goldenRun.total} questions
+                      <Spinner /><b>Evaluating {goldenRun.label}</b> · {goldenRun.rows.length} of {goldenRun.total} golden questions
                     </div>
                     <RowsTable rows={goldenRun.rows} total={goldenRun.total} onOpen={setMapOf} />
                   </section>

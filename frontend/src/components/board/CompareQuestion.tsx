@@ -5,6 +5,7 @@ import { Markdown } from "../Markdown";
 import { MetricsCard } from "../metrics/MetricsMap";
 import { AccessBadge, ChunkLink, Spinner, YearBadge, fmtMs } from "../ui";
 import { configDiff, sameConfig } from "./blocks";
+import type { EvalTarget } from "./live";
 import { RunTrace } from "./RunTrace";
 import { pipelineText } from "./Results";
 
@@ -35,8 +36,41 @@ function pipelineTag(c: QuestionColumn, pipelines: Pipeline[]) {
   return null;
 }
 
-export function CompareQuestion({ columns, pipelines, onOpenMap }: {
+/** Your own question can only compare pipelines; this runs the golden questions on them so they can be evaluated too. */
+function EvaluatePanel({ columns, busy, onEvaluate }: { columns: QuestionColumn[]; busy?: boolean; onEvaluate: (t: EvalTarget[]) => void }) {
+  const unique = columns.filter((c, i) => columns.findIndex((o) => (o.pipelineId ?? o.name) === (c.pipelineId ?? c.name)) === i);
+  const [off, setOff] = useState<string[]>([]);
+  const keyOf = (c: QuestionColumn) => c.pipelineId ?? c.name;
+  const chosen = unique.filter((c) => !off.includes(keyOf(c)));
+  const golden = columns.some((c) => c.metrics);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-accent/[0.05] px-3 py-2 ring-1 ring-accent/15">
+      <Icon name="flag" className="size-4 shrink-0 text-accent" />
+      <div className="min-w-0 flex-1 text-xs text-stone-700">
+        <b>{golden ? "Evaluate on all the golden questions" : "Evaluate these pipelines"}</b>
+        <span className="text-stone-500"> · {golden ? "one question says little: score retrieval on all 12" : "your own question has no known answer, so this run only compares them. Score them on the 12 golden questions to see which retrieves better"}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {unique.length > 1 && unique.map((c) => (
+          <label key={keyOf(c)} className="flex cursor-pointer items-center gap-1 text-2xs text-stone-700">
+            <input type="checkbox" className="accent-accent" checked={!off.includes(keyOf(c))}
+              onChange={() => setOff((o) => (o.includes(keyOf(c)) ? o.filter((x) => x !== keyOf(c)) : [...o, keyOf(c)]))} />
+            {c.name}
+          </label>
+        ))}
+        <button type="button" disabled={busy || !chosen.length}
+          onClick={() => onEvaluate(chosen.map((c) => ({ pipeline_id: c.pipelineId, name: c.name, config: c.config })))}
+          className="btn-primary rounded-lg px-3 py-1 text-xs font-semibold disabled:opacity-40">
+          Run the golden questions{chosen.length > 1 ? ` on ${chosen.length}` : ""}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function CompareQuestion({ columns, pipelines, onOpenMap, onEvaluate, busy }: {
   columns: QuestionColumn[]; pipelines: Pipeline[]; onOpenMap: (m: GoldenMetrics) => void;
+  onEvaluate?: (t: EvalTarget[]) => void; busy?: boolean;
 }) {
   const [trace, setTrace] = useState<QuestionColumn | null>(null);
   if (!columns.length) return null;
@@ -71,6 +105,8 @@ export function CompareQuestion({ columns, pipelines, onOpenMap }: {
           </div>
         )}
       </div>
+
+      {onEvaluate && !columns.some((c) => c.running) && <EvaluatePanel columns={columns} busy={busy} onEvaluate={onEvaluate} />}
 
       <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(17rem, 1fr))` }}>
         {columns.map((c, ci) => {

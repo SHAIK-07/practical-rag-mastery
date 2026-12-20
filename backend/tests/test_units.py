@@ -109,3 +109,21 @@ def test_migrate_experiment_runs_once():
     assert store.migrate_experiment_runs() == 0
     run = store.get_board_run(rid)
     assert run["kind"] == "golden" and run["pipeline_name"] == "legacy" and run["group_id"] == rid
+
+
+def test_deleted_runs_do_not_come_back():
+    """A golden run is also kept in the old experiment_runs table: deleting it must not let the startup copy restore it."""
+    from backend.app import store
+    rid = store.save_run("old", "root", {}, {"questions": 1, "k": 6}, [])
+    store.migrate_experiment_runs()
+    assert store.delete_run_group(rid) == 1
+    assert store.migrate_experiment_runs() == 0 and store.get_board_run(rid) is None
+
+
+def test_clear_board_runs():
+    from backend.app import store
+    store.save_board_run(kind="question", group_id="g-clear", pipeline_id=None, pipeline_name="A", persona="asha",
+                         question="q?", config={}, result={"answer": "x", "top": [], "steps": []})
+    store.save_run("old2", "root", {}, {"questions": 1, "k": 6}, [])
+    assert store.clear_board_runs() >= 1
+    assert store.list_board_runs() == [] and store.migrate_experiment_runs() == 0

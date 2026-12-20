@@ -103,5 +103,6 @@ export const api = {
   boardRuns: () => json<RunLight[]>("/api/runs"),
   boardRun: (id: string) => json<RunFull>(`/api/runs/${id}`),
   deleteBoardRun: (id: string) => json(`/api/runs/${id}`, { method: "DELETE" }),
+  clearRuns: () => json<{ deleted: number }>("/api/runs", { method: "DELETE" }),
   deleteRunGroup: (gid: string) => json<{ deleted: number }>(`/api/runs/group/${gid}`, { method: "DELETE" }),
 };

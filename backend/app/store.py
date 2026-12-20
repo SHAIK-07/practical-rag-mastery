@@ -214,15 +214,28 @@ def get_board_run(rid):
     return _board_run(row, full=True) if row else None
 
 
+# golden runs are also written to the old experiment_runs table (same id): delete both, or the startup copy restores them
 def delete_board_run(rid):
     with _lock:
         _conn.execute("DELETE FROM runs WHERE id = ?", (rid,))
+        _conn.execute("DELETE FROM experiment_runs WHERE id = ?", (rid,))
         _conn.commit()
 
 
 def delete_run_group(group_id):
     with _lock:
+        ids = [r["id"] for r in _conn.execute("SELECT id FROM runs WHERE group_id = ?", (group_id,)).fetchall()]
+        _conn.executemany("DELETE FROM experiment_runs WHERE id = ?", [(i,) for i in ids])
         n = _conn.execute("DELETE FROM runs WHERE group_id = ?", (group_id,)).rowcount
+        _conn.commit()
+    return n
+
+
+def clear_board_runs():
+    """Empty the run history (pipelines stay)."""
+    with _lock:
+        n = _conn.execute("DELETE FROM runs").rowcount
+        _conn.execute("DELETE FROM experiment_runs")
         _conn.commit()
     return n
 

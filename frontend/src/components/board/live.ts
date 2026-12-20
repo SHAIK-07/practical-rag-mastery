@@ -48,3 +48,6 @@ export function applyLive(r: LiveRun, e: StreamEvent): LiveRun {
     default: return r;
   }
 }
+
+/** A pipeline to score on golden questions: a saved pipeline, or the config a past run used. */
+export type EvalTarget = { pipeline_id: string | null; name: string; config: Config };

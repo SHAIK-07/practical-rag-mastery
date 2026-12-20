@@ -64,6 +64,11 @@ def get_run(rid: str):
     return run
 
 
+@router.delete("/api/runs")
+def clear_runs():
+    return {"deleted": store.clear_board_runs()}
+
+
 @router.delete("/api/runs/group/{group_id}")
 def delete_group(group_id: str):
     return {"deleted": store.delete_run_group(group_id)}

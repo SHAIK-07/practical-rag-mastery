@@ -141,11 +141,11 @@ export function ago(iso?: string) {
 
 // ------------------------------------------------------------------ how to read the sheet
 
-export function HowToRead({ k }: { k: number }) {
+export function HowToRead({ k, n = 12 }: { k: number; n?: number }) {
   const [open, setOpen] = useState(() => localStorage.getItem("taxlens.results.howto") !== "0");
   const toggle = () => { localStorage.setItem("taxlens.results.howto", open ? "0" : "1"); setOpen(!open); };
   const steps = [
-    ["flag", "12 questions with a known answer", "Each golden question has an evidence quote copied from a real document. A chunk is right when it contains that quote."],
+    ["flag", `${n} question${n === 1 ? "" : "s"} with a known answer`, "Each golden question has an evidence quote copied from a real document. A chunk is right when it contains that quote."],
     ["search", `Each pipeline returns its top ${k}`, "Only the search half runs: no answer is written and nothing goes to Gemini unless a query rewrite is on. Persona root, so access rules hide nothing."],
     ["target", "We score where the right chunk landed", "Whether it was found, how high it ranked and what it cost. The same numbers as notebooks 03 and 06."],
   ] as const;
