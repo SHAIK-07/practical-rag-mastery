@@ -148,7 +148,7 @@ export function RunHistory({ history, live, pipelines, openGroup, onOpenGroup, o
                           className="mt-0.5 rounded p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700">
                           <Icon name="chevron" className={`size-3 transition-transform ${isExpanded ? "rotate-90" : ""}`} />
                         </button>
-                        <button type="button" onClick={() => onOpenGroup(g.id)} className="min-w-0 flex-1 text-left">
+                        <button type="button" onClick={() => { setPicked(null); onOpenGroup(g.id); }} className="min-w-0 flex-1 text-left">
                           <div className="line-clamp-2 text-xs font-semibold text-stone-900">{title}</div>
                           <div className="mt-1 flex flex-wrap items-center gap-1">
                             {g.items.map((i) => (
