@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS experiment_runs (
     id TEXT PRIMARY KEY, name TEXT, persona TEXT, config_json TEXT, summary_json TEXT,
     rows_json TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS llm_usage (day TEXT PRIMARY KEY, calls INTEGER);
+CREATE TABLE IF NOT EXISTS pipelines (
+    id TEXT PRIMARY KEY, name TEXT, board_json TEXT, config_json TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY, group_id TEXT, kind TEXT, pipeline_id TEXT, pipeline_name TEXT, persona TEXT,
+    question TEXT, config_json TEXT, summary_json TEXT, result_json TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS runs_group ON runs (group_id);
 """)
 
 
@@ -119,3 +125,116 @@ def delete_run(rid):
     with _lock:
         _conn.execute("DELETE FROM experiment_runs WHERE id = ?", (rid,))
         _conn.commit()
+
+
+# ------------------------------------------------------------------ experiment board: named pipelines
+def _pipeline(row):
+    return {"id": row["id"], "name": row["name"], "board": json.loads(row["board_json"] or "{}"),
+            "config": _config(row["config_json"] or "{}"), "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+
+def create_pipeline(name, board, config):
+    pid = uuid.uuid4().hex[:12]
+    with _lock:
+        _conn.execute("INSERT INTO pipelines VALUES (?,?,?,?,?,?)",
+                      (pid, name, json.dumps(board), json.dumps(config), _now(), _now()))
+        _conn.commit()
+    return get_pipeline(pid)
+
+
+def list_pipelines():
+    return [_pipeline(r) for r in _conn.execute("SELECT * FROM pipelines ORDER BY created_at, rowid").fetchall()]
+
+
+def get_pipeline(pid):
+    row = _conn.execute("SELECT * FROM pipelines WHERE id = ?", (pid,)).fetchone()
+    return _pipeline(row) if row else None
+
+
+def update_pipeline(pid, **fields):
+    allowed = {"name": "name", "board": "board_json", "config": "config_json"}
+    sets, values = [], []
+    for key, value in fields.items():
+        if key in allowed and value is not None:
+            sets.append(f"{allowed[key]} = ?")
+            values.append(value if key == "name" else json.dumps(value))
+    sets.append("updated_at = ?")
+    values += [_now(), pid]
+    with _lock:
+        _conn.execute(f"UPDATE pipelines SET {', '.join(sets)} WHERE id = ?", values)
+        _conn.commit()
+    return get_pipeline(pid)
+
+
+def delete_pipeline(pid):
+    with _lock:
+        _conn.execute("DELETE FROM pipelines WHERE id = ?", (pid,))
+        _conn.commit()
+
+
+# ------------------------------------------------------------------ experiment board: every saved run
+def _run_summary(kind, result):
+    """What the history list needs, computed once at save time so listing never parses the heavy result."""
+    if kind == "golden":
+        return result.get("summary", {})
+    metrics = result.get("metrics") or {}
+    return {"answer_preview": (result.get("answer") or "")[:160], "llm_calls": result.get("llm_calls", 0),
+            "ms": result.get("ms", 0), "error": result.get("error"),
+            "top_ids": [c.get("id") for c in result.get("top", [])], "metrics": metrics.get("metrics")}
+
+
+def _board_run(row, full):
+    out = {"id": row["id"], "group_id": row["group_id"], "kind": row["kind"], "pipeline_id": row["pipeline_id"],
+           "pipeline_name": row["pipeline_name"], "persona": row["persona"], "question": row["question"],
+           "config": _config(row["config_json"] or "{}"), "summary": json.loads(row["summary_json"] or "{}"),
+           "created_at": row["created_at"]}
+    if full:
+        out["result"] = json.loads(row["result_json"] or "{}")
+    return out
+
+
+def save_board_run(*, kind, group_id, pipeline_id, pipeline_name, persona, question, config, result, rid=None):
+    rid = rid or uuid.uuid4().hex[:12]
+    with _lock:
+        _conn.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (rid, group_id, kind, pipeline_id, pipeline_name, persona, question, json.dumps(config),
+                       json.dumps(_run_summary(kind, result)), json.dumps(result, default=str), _now()))
+        _conn.commit()
+    return get_board_run(rid)
+
+
+def list_board_runs():
+    cols = "id, group_id, kind, pipeline_id, pipeline_name, persona, question, config_json, summary_json, created_at"
+    rows = _conn.execute(f"SELECT {cols} FROM runs ORDER BY created_at DESC, rowid DESC").fetchall()
+    return [_board_run(r, full=False) for r in rows]
+
+
+def get_board_run(rid):
+    row = _conn.execute("SELECT * FROM runs WHERE id = ?", (rid,)).fetchone()
+    return _board_run(row, full=True) if row else None
+
+
+def delete_board_run(rid):
+    with _lock:
+        _conn.execute("DELETE FROM runs WHERE id = ?", (rid,))
+        _conn.commit()
+
+
+def delete_run_group(group_id):
+    with _lock:
+        n = _conn.execute("DELETE FROM runs WHERE group_id = ?", (group_id,)).rowcount
+        _conn.commit()
+    return n
+
+
+def migrate_experiment_runs():
+    """Copy golden runs saved before named pipelines existed into `runs` (idempotent; the old table is kept)."""
+    rows = _conn.execute("SELECT * FROM experiment_runs WHERE id NOT IN (SELECT id FROM runs)").fetchall()
+    with _lock:
+        for r in rows:
+            result = {"summary": json.loads(r["summary_json"]), "rows": json.loads(r["rows_json"])}
+            _conn.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                          (r["id"], r["id"], "golden", None, r["name"], r["persona"], None, r["config_json"],
+                           json.dumps(result["summary"]), json.dumps(result), r["created_at"]))
+        _conn.commit()
+    return len(rows)

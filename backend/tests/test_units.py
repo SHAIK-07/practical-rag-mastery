@@ -76,3 +76,36 @@ def test_semantic_guard_terms():
     assert guard_terms("slabs for AY 2026-27") != guard_terms("slabs for AY 2025-26")
     assert guard_terms("old regime slabs") != guard_terms("new regime slabs")
     assert guard_terms("What is 80CCD(1B)?") == guard_terms("what's 80ccd(1b)") == {"80ccd(1b)"}
+
+
+# ------------------------------------------------------------------ experiments: pipelines and saved runs
+def test_pipeline_crud():
+    from backend.app import store
+    p = store.create_pipeline("A", {"nodes": [], "edges": []}, {"dense": True})
+    assert any(x["id"] == p["id"] for x in store.list_pipelines())
+    store.update_pipeline(p["id"], name="B", config={"rerank": True})
+    got = store.get_pipeline(p["id"])
+    assert got["name"] == "B" and got["config"]["rerank"] is True
+    assert got["config"]["top_k"] == PipelineConfig().top_k                # filled with defaults on read
+    store.delete_pipeline(p["id"])
+    assert store.get_pipeline(p["id"]) is None
+
+
+def test_board_run_roundtrip():
+    from backend.app import store
+    run = store.save_board_run(kind="question", group_id="g-unit", pipeline_id=None, pipeline_name="A", persona="asha",
+                               question="q?", config={}, result={"answer": "x", "top": [{"id": "a"}], "steps": [{}],
+                                                                  "llm_calls": 1, "ms": 5})
+    light = next(r for r in store.list_board_runs() if r["id"] == run["id"])
+    assert "result" not in light and light["summary"]["top_ids"] == ["a"] and light["group_id"] == "g-unit"
+    assert store.get_board_run(run["id"])["result"]["steps"] == [{}]
+    assert store.delete_run_group("g-unit") == 1 and store.get_board_run(run["id"]) is None
+
+
+def test_migrate_experiment_runs_once():
+    from backend.app import store
+    rid = store.save_run("legacy", "root", {}, {"questions": 1, "k": 6}, [])
+    assert store.migrate_experiment_runs() >= 1
+    assert store.migrate_experiment_runs() == 0
+    run = store.get_board_run(rid)
+    assert run["kind"] == "golden" and run["pipeline_name"] == "legacy" and run["group_id"] == rid
