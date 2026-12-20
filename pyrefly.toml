@@ -1,0 +1,2 @@
+# Editor type-checker settings: the backend imports `tax_rag` from src/ (added to sys.path at runtime).
+search-path = [".", "src"]

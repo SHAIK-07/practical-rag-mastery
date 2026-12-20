@@ -1,0 +1,236 @@
+@import "tailwindcss";
+/* Tailwind skips paths that .gitignore matches. Name the data components explicitly, so an ignore rule like data/ can never drop their classes again. */
+@source "./components/data";
+
+@theme {
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Refined glass: one accent, frosted panels over a calm, static backdrop. */
+  --color-accent: #0a6cf0;          /* links, primary buttons, focus, selection (4.9:1 on white) */
+  --color-accent-strong: #0858c4;   /* hover / pressed */
+  --color-canvas: #eef0f4;          /* app background under the light */
+  --color-line: rgb(15 23 42 / 0.08); /* hairline on glass */
+
+  /* Type scale. Nothing in the UI goes below 11px. */
+  --text-2xs: 0.6875rem;            /* 11px: badges, meta lines */
+  --text-small: 0.8125rem;          /* 13px: dense body text */
+
+  /* Small, consistent radii. */
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 1rem;
+
+  --animate-fade-up: fade-up 0.2s ease-out both;
+  --animate-fade-in: fade-in 0.15s ease-out both;
+  --animate-slide-in: slide-in 0.2s ease-out both;
+  --animate-pop: fade-in 0.15s ease-out both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-flow: flow 1.2s linear infinite;
+
+  @keyframes fade-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes slide-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @keyframes flow { from { background-position: 0 0; } to { background-position: 0 16px; } }
+}
+
+/* ---------------------------------------------------------------- surfaces
+   Three layers of glass over the backdrop below (body):
+   glass = a page panel (frosted), glass-strong = something floating over the page (drawer, menu, sheet),
+   glass-subtle = an inset well. Inside a panel, `card` is the lighter raised layer. */
+@utility glass {
+  background: rgb(255 255 255 / 0.5);
+  backdrop-filter: blur(28px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgb(255 255 255 / 0.7);
+  box-shadow: 0 0 0 1px var(--color-line), inset 0 1px 0 rgb(255 255 255 / 0.9), 0 1px 2px rgb(15 23 42 / 0.04), 0 12px 32px -16px rgb(15 23 42 / 0.16);
+}
+@utility glass-strong {
+  background: rgb(255 255 255 / 0.82);
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid rgb(255 255 255 / 0.8);
+  box-shadow: 0 0 0 1px var(--color-line), inset 0 1px 0 white, 0 2px 4px rgb(15 23 42 / 0.04), 0 24px 56px -20px rgb(15 23 42 / 0.32);
+}
+@utility glass-subtle {
+  background: rgb(255 255 255 / 0.4);
+  border: 1px solid var(--color-line);
+}
+/* a raised glass card inside a panel; pair it with ring-1 for the edge (the shadow goes through --tw-shadow, so it
+   composes with Tailwind's ring). --mx/--my are set by main.tsx while the pointer is over the card: a soft light follows it. */
+@utility card {
+  background-color: rgb(255 255 255 / 0.55);
+  background-image:
+    radial-gradient(280px circle at var(--mx, 50%) var(--my, -60%), rgb(255 255 255 / 0.7), transparent 70%),
+    linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.08) 60%);
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  --tw-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), 0 1px 2px rgb(15 23 42 / 0.05), 0 6px 18px -10px rgb(15 23 42 / 0.18);
+  transition: background-color 0.2s, box-shadow 0.25s, transform 0.25s var(--ease-spring);
+  &:hover {
+    background-color: rgb(255 255 255 / 0.7);
+    --tw-shadow: inset 0 1px 0 white, 0 2px 4px rgb(15 23 42 / 0.05), 0 12px 28px -14px rgb(15 23 42 / 0.26);
+  }
+  /* clickable cards also lift a pixel and pick up a faint accent edge */
+  &:is(button, a, label, [role="button"]):hover:not(:disabled) {
+    transform: translateY(-1px);
+    --tw-ring-color: rgb(10 108 240 / 0.3);
+    --tw-shadow: inset 0 1px 0 white, 0 2px 4px rgb(15 23 42 / 0.05), 0 16px 32px -14px rgb(10 60 160 / 0.32);
+  }
+  &:is(button, a, label, [role="button"]):active:not(:disabled) { transform: none; }
+}
+/* a small icon tile with a soft top sheen; the tone (bg + text colour) comes from the caller */
+@utility tile {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.7), rgb(255 255 255 / 0) 70%);
+  box-shadow: inset 0 0 0 1px rgb(15 23 42 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.8), 0 1px 2px rgb(15 23 42 / 0.06);
+}
+/* primary action: accent with a top sheen and a soft accent shadow; presses in */
+@utility btn-primary {
+  background-color: var(--color-accent);
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.18), rgb(255 255 255 / 0) 60%);
+  color: white;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 0 0 1px rgb(8 88 196 / 0.9), 0 2px 6px -1px rgb(10 108 240 / 0.35), 0 8px 18px -8px rgb(10 108 240 / 0.45);
+  transition: background-color 0.15s, box-shadow 0.15s, transform 0.1s;
+  &:hover:not(:disabled) { background-color: #1677ff; }
+  &:active:not(:disabled) { transform: translateY(0.5px); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.2), 0 0 0 1px rgb(8 88 196 / 0.9); }
+  &:disabled { box-shadow: none; }
+}
+/* secondary action: frosted white with an edge and a highlight */
+@utility btn-secondary {
+  background-color: rgb(255 255 255 / 0.7);
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.6), rgb(255 255 255 / 0));
+  --tw-shadow: inset 0 1px 0 white, 0 1px 2px rgb(15 23 42 / 0.06);
+  transition: background-color 0.15s, box-shadow 0.15s, transform 0.1s;
+  &:hover:not(:disabled) { background-color: white; }
+  &:active:not(:disabled) { transform: translateY(0.5px); }
+}
+/* clickable card: brighter, a pixel up and a deeper shadow on hover */
+@utility lift {
+  transition: background-color 0.2s, box-shadow 0.25s, transform 0.25s var(--ease-spring);
+  &:hover { background-color: white; transform: translateY(-1px); --tw-shadow: inset 0 1px 0 white, 0 2px 4px rgb(15 23 42 / 0.05), 0 16px 32px -14px rgb(10 60 160 / 0.3); }
+}
+
+html, body, #root { height: 100%; }
+body {
+  color: #1c1917;
+  /* the backdrop the glass blurs: soft, low-saturation light, fixed so it never scrolls or moves */
+  background:
+    radial-gradient(1100px 700px at 6% -10%, rgb(59 130 246 / 0.32), transparent 62%),
+    radial-gradient(950px 620px at 100% 4%, rgb(139 92 246 / 0.26), transparent 60%),
+    radial-gradient(1100px 760px at 50% 120%, rgb(20 184 166 / 0.22), transparent 62%),
+    radial-gradient(700px 500px at 0% 100%, rgb(236 72 153 / 0.1), transparent 60%),
+    var(--color-canvas);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+::selection { background: rgb(10 108 240 / 0.18); }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+/* a faint dot grid over the light, under everything */
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background-image: radial-gradient(rgb(15 23 42 / 0.07) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(180deg, black, transparent 85%);
+}
+.tabular, td, .font-mono { font-variant-numeric: tabular-nums; }
+
+/* slim scrollbars */
+* { scrollbar-width: thin; scrollbar-color: rgb(0 0 0 / 0.18) transparent; }
+
+/* "thinking…" shimmer */
+.shimmer-text {
+  background: linear-gradient(90deg, #8e8e93 0%, #d1d1d6 50%, #8e8e93 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: var(--animate-shimmer);
+}
+
+/* flowing connector between pipeline stages */
+.flow-line {
+  background-image: linear-gradient(to bottom, rgb(10 108 240 / 0.5) 50%, transparent 50%);
+  background-size: 2px 8px;
+  animation: var(--animate-flow);
+}
+
+/* ---------------------------------------------------------------- rendered markdown (answers, guides) */
+.prose-answer p { margin: 0.45rem 0; line-height: 1.65; }
+.prose-answer ul, .prose-answer ol { margin: 0.4rem 0 0.4rem 1.25rem; }
+.prose-answer ul { list-style: disc; }
+.prose-answer ol { list-style: decimal; }
+.prose-answer li { margin: 0.2rem 0; }
+.prose-answer strong { font-weight: 600; }
+.prose-answer code { font-family: var(--font-mono); font-size: 0.85em; background: rgb(0 0 0 / 0.05); padding: 0.05rem 0.3rem; border-radius: 0.35rem; }
+.prose-answer pre { background: rgb(0 0 0 / 0.04); padding: 0.85rem; border-radius: 0.75rem; overflow-x: auto; font-size: 0.8rem; }
+.prose-answer pre code { background: none; padding: 0; }
+.prose-answer table { border-collapse: separate; border-spacing: 0; margin: 0.6rem 0; font-size: 0.82rem; border: 1px solid rgb(0 0 0 / 0.08); border-radius: 0.6rem; overflow: hidden; display: block; overflow-x: auto; }
+.prose-answer th, .prose-answer td { border-bottom: 1px solid rgb(0 0 0 / 0.06); padding: 0.35rem 0.6rem; text-align: left; vertical-align: top; }
+.prose-answer th { background: rgb(0 0 0 / 0.03); font-weight: 600; }
+.prose-answer tr:last-child td { border-bottom: 0; }
+.prose-answer h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; margin: 1.1rem 0 0.5rem; }
+.prose-answer h2 { font-size: 1.2rem; font-weight: 650; letter-spacing: -0.015em; margin: 1.3rem 0 0.45rem; }
+.prose-answer h3 { font-size: 1rem; font-weight: 600; margin: 0.9rem 0 0.3rem; }
+.prose-answer a { color: var(--color-accent); text-decoration: none; }
+.prose-answer a:hover { text-decoration: underline; }
+.prose-answer blockquote { border-left: 3px solid rgb(10 108 240 / 0.35); padding-left: 0.8rem; color: #555; }
+.prose-answer hr { border: 0; border-top: 1px solid rgb(0 0 0 / 0.08); margin: 1rem 0; }
+
+.caret > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background: var(--color-accent);
+  animation: blink 1s steps(2, start) infinite;
+}
+@keyframes blink { to { visibility: hidden; } }
+
+/* ---------------------------------------------------------------- experiment board (React Flow) */
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.board-flow { animation: board-dash 0.7s linear infinite; }
+@keyframes board-dash { to { stroke-dashoffset: -18; } }
+@keyframes mx-progress { from { width: 0; } to { width: 100%; } }
+@keyframes grow-x { from { transform: scaleX(0); } to { transform: none; } }
+.react-flow__controls {
+  border-radius: 10px; overflow: hidden; border: 1px solid var(--color-line);
+  box-shadow: 0 4px 14px -8px rgb(15 23 42 / 0.2) !important;
+}
+.react-flow__controls-button { background: rgb(255 255 255 / 0.85); border-bottom: 1px solid var(--color-line); width: 30px; height: 30px; }
+.react-flow__controls-button:hover { background: white; }
+.react-flow__minimap { border-radius: 10px; overflow: hidden; border: 1px solid var(--color-line); box-shadow: 0 4px 14px -8px rgb(15 23 42 / 0.2); }
+.react-flow__node.selected, .react-flow__node:focus-visible { outline: none; }
+.react-flow__handle { transition: transform 0.2s var(--ease-spring); }
+.react-flow__handle:hover { transform: translate(var(--tw-translate-x, 0), var(--tw-translate-y, 0)) scale(1.35); }
+.react-flow__handle.connectingfrom, .react-flow__handle.valid { background: var(--color-accent) !important; }
+.react-flow__attribution { background: transparent; opacity: 0.5; }
+
+/* live diagrams (components/diagram/LiveDiagram.tsx): mermaid lays out, we animate.
+   Entrance animations use fill-mode `backwards`, so once done they release opacity for the focus dimming below. */
+.mm-live g.node, .mm-live g.edge, .mm-live .edgeLabel { transition: opacity 0.35s ease; }
+.mm-live:not(.mm-seen) g.node, .mm-live:not(.mm-seen) g.edge, .mm-live:not(.mm-seen) .edgeLabel { opacity: 0; }
+.mm-live.mm-seen g.node { animation: mm-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards; animation-delay: var(--d, 0ms); }
+.mm-live.mm-seen .edgeLabel, .mm-live.mm-seen g.edge:not(.edge-pattern-solid) { animation: fade-in 0.5s ease backwards; animation-delay: var(--d, 0ms); }
+.mm-live.mm-seen g.edge.edge-pattern-solid path { stroke-dasharray: var(--len, none); animation: mm-draw 0.7s ease backwards; animation-delay: var(--d, 0ms); }
+@keyframes mm-in { from { opacity: 0; filter: blur(3px); } to { opacity: 1; filter: none; } }
+@keyframes mm-draw { from { stroke-dashoffset: var(--len, 0); } to { stroke-dashoffset: 0; } }
+.mm-live g.node { cursor: pointer; }
+.mm-live g.node :is(rect, polygon, circle, ellipse, path) { transition: stroke 0.25s, fill 0.25s, stroke-width 0.25s; }
+.mm-live g.node:hover :is(rect, polygon, circle, ellipse, path) { stroke: var(--color-accent); }
+.mm-focus g.node:not(.mm-on), .mm-focus g.edge:not(.mm-on), .mm-focus .edgeLabel:not(.mm-on), .mm-focus .cluster { opacity: 0.22; }
+.mm-live g.node.mm-sel :is(rect, polygon, circle, ellipse, path) { stroke: var(--color-accent) !important; stroke-width: 2.5px !important; fill: #e3efff !important; }
+.mm-live g.node.mm-on:not(.mm-sel) :is(rect, polygon, circle, ellipse, path) { stroke: #7db7ff !important; stroke-width: 1.8px !important; }
+.mm-live g.edge.mm-on path { stroke: var(--color-accent) !important; stroke-width: 2.4px !important; stroke-dasharray: 7 5 !important; animation: board-dash 0.7s linear infinite !important; }
+.mm-zoom svg { width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; }
+.mm-dot { fill: var(--color-accent); filter: drop-shadow(0 0 4px rgb(10 108 240 / 0.6)); pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

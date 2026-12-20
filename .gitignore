@@ -1,0 +1,18 @@
+.env
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+/data/
+*.db
+node_modules/
+.next/
+
+# build output and caches
+frontend/dist/
+.pytest_cache/
+*.sqlite
+*.tsbuildinfo
+run.md
+plan.md
