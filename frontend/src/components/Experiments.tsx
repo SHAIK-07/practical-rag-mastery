@@ -1,14 +1,17 @@
 import {
   Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, addEdge, useEdgesState, useNodesState,
-  useReactFlow, type Connection, type Edge, type IsValidConnection,
+  useReactFlow, type Connection, type IsValidConnection,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { api, streamPost } from "../api";
-import type { Citation, Config, ExperimentRow, ExperimentRun, Golden, GoldenMetrics, Param, Persona, Preset, StreamEvent } from "../types";
-import { BLOCK, BLOCKS, bestPerRow, blocksForStep, compile, filterSummary, fromConfig, layout, link, makeNode, validLink, type BlockNode } from "./board/blocks";
+import type { Citation, Config, ExperimentRow, Golden, GoldenMetrics, Param, Persona, Pipeline, Preset, RunLight, StreamEvent } from "../types";
+import { BLOCK, BLOCKS, bestPerRow, blocksForStep, compile, filterSummary, fromBoard, fromConfig, layout, link, makeNode, toBoard, validLink, type BlockNode } from "./board/blocks";
+import { applyLive, newGroupId, startLive, type LiveRun } from "./board/live";
+import { PipelineTabs, RunOnPicker } from "./board/PipelineTabs";
 import { BlockView, FlowEdgeView, ICON_TONE, type FlowEdge } from "./board/BoardParts";
 import { Icon, IconTile } from "./Icon";
-import { CLASSICS, Compare, HowToRead, RowsTable, RunList } from "./board/Results";
+import { RunHistory } from "./board/History";
+import { CLASSICS, RowsTable } from "./board/Results";
 import { GoldenPicker } from "./GoldenPicker";
 import { Markdown } from "./Markdown";
 import { MetricsCard, MetricsModal } from "./metrics/MetricsMap";
@@ -22,45 +25,32 @@ const nodeTypes = { block: BlockView };
 const edgeTypes = { flow: FlowEdgeView };
 // React Flow 13 reads a bare number as pixels (0.15 meant no margin at all), so give units. Never zoom a small board past 100%.
 const FIT = { padding: "36px", maxZoom: 1, duration: 600 } as const;
-const STORAGE = "rag-board-v1";
+const LEGACY_BOARD = "rag-board-v1";          // the one board this browser kept before pipelines were saved on the server
+const ACTIVE = "taxlens.board.active";
 const EXTRA_PARAMS: Param[] = [{ key: "token_budget", label: "tokens to keep", type: "int", min: 500, max: 8000, step: 500 }];
 
 type Props = { presets: Preset[]; personas: Persona[]; golden: Golden[]; onUsage: () => void };
 type RunState = {
   running: boolean; threadId?: string; answer: string; citations: Citation[]; ask?: string; error?: string;
-  llm?: number; ms?: number; question?: string; metrics?: GoldenMetrics;
+  llm?: number; ms?: number; question?: string; metrics?: GoldenMetrics; liveKey?: string; groupId?: string;
 };
 
-function loadBoard(defaults: Config, hybrid?: Preset) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE) ?? "null");
-    if (saved?.nodes?.length) {
-      const nodes: BlockNode[] = saved.nodes.filter((n: { type: string }) => BLOCK[n.type])
-        .map((n: { id: string; type: string; position: { x: number; y: number }; params: Config }) =>
-          ({ ...makeNode(n.type, n.position, defaults, n.params), id: n.id }));
-      const ids = new Set(nodes.map((n) => n.id));
-      const edges = saved.edges.filter((e: Edge) => ids.has(e.source) && ids.has(e.target)).map((e: Edge) => link(e.source, e.target));
-      return { nodes, edges };
-    }
-  } catch { /* fall through to the preset */ }
-  return fromConfig(hybrid?.config ?? defaults, defaults, { width: window.innerWidth - 640, height: window.innerHeight - 220 });   // ≈ the canvas
+function legacyBoard(defaults: Config) {
+  try { return fromBoard(JSON.parse(localStorage.getItem(LEGACY_BOARD) ?? "null"), defaults); } catch { return null; }
 }
 
-function runName(nodes: BlockNode[], active: Set<string>, config: Config) {
-  const on = (t: string) => nodes.some((n) => n.data.type === t && active.has(n.id));
-  const parts = [
-    [on("sparse") && "BM25", on("dense") && "Dense", on("personal_lane") && "Personal"].filter(Boolean).join("+"),
-    on("weighted") ? `W${config.alpha}` : on("rrf") ? "RRF" : "",
-    ...["multi_query", "hyde", "step_back", "decompose", "self_query"].filter(on).map((t) => BLOCK[t].label),
-    on("fresh_filter") && "fresh", on("mmr") && "MMR", on("rerank") && "Rerank",
-  ].filter(Boolean);
-  return `${parts.join(" · ")} @${config.top_k}`;
+function uniqueName(base: string, taken: string[]) {
+  if (!taken.includes(base)) return base;
+  let n = 2;
+  while (taken.includes(`${base} ${n}`)) n++;
+  return `${base} ${n}`;
 }
 
 function Board({ presets, personas, golden, onUsage }: Props) {
   const { catalog, openGuide } = useApp();
   const defaults = catalog!.defaults;
-  const initial = useMemo(() => loadBoard(defaults, presets.find((p) => p.id === "hybrid")), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const initial = useMemo(() => legacyBoard(defaults) ?? fromConfig(presets.find((p) => p.id === "hybrid_rerank")?.config ?? defaults, defaults,
+    { width: window.innerWidth - 640, height: window.innerHeight - 220 }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [nodes, setNodes, onNodesChange] = useNodesState<BlockNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(initial.edges);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -70,34 +60,69 @@ function Board({ presets, personas, golden, onUsage }: Props) {
   const [reply, setReply] = useState("");
   const [sheet, setSheet] = useState(false);
   const [goldenRun, setGoldenRun] = useState<{ label: string | null; rows: ExperimentRow[]; total: number; error?: string }>({ label: null, rows: [], total: 0 });
-  const [runs, setRuns] = useState<ExperimentRun[]>([]);
-  const [chosen, setChosen] = useState<string[]>([]);
   const [hint, setHint] = useState("");
   const [mapOf, setMapOf] = useState<GoldenMetrics | null>(null);
+  const [pipelines, setPipelines] = useState<Pipeline[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [runOn, setRunOn] = useState<string[]>([]);
+  const [live, setLive] = useState<LiveRun[]>([]);
+  const [history, setHistory] = useState<RunLight[]>([]);
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const savedBoard = useRef("");                       // the active pipeline's board as last saved, to skip saves that change nothing
+  const booted = useRef(false);
   const isGolden = useMemo(() => golden.some((g) => g.question.trim().toLowerCase() === question.trim().toLowerCase()), [golden, question]);
   const flow = useReactFlow<BlockNode, FlowEdge>();
   const wrapper = useRef<HTMLDivElement>(null);
 
   const { config, active, problems } = useMemo(() => compile(nodes, edges, defaults), [nodes, edges, defaults]);
-  const llmPerQuestion = useMemo(() => {
+  const llmFor = useCallback((cfg: Config) => {
     if (!catalog) return 0;
     let n = 0;
     for (const s of catalog.strategies) {
-      if (s.key === "rewrite_followup" || (s.key === "self_rag" && !config.generate)) continue;
-      if (config[s.key] === true) n += s.llm_calls;
+      if (s.key === "rewrite_followup" || (s.key === "self_rag" && !cfg.generate)) continue;
+      if (cfg[s.key] === true) n += s.llm_calls;
     }
     return n;
-  }, [catalog, config]);
-  const goldenCalls = catalog ? catalog.strategies.filter((s) => s.stage === "Query" && s.key !== "rewrite_followup" && config[s.key] === true).reduce((n, s) => n + s.llm_calls, 0) * 12 : 0;
+  }, [catalog]);
+  const goldenCallsFor = useCallback((cfg: Config) => catalog
+    ? catalog.strategies.filter((s) => s.stage === "Query" && s.key !== "rewrite_followup" && cfg[s.key] === true).reduce((n, s) => n + s.llm_calls, 0) * 12 : 0, [catalog]);
+  const configOf = useCallback((p: Pipeline) => (p.id === activeId ? config : p.config), [activeId, config]);
+  const targets = pipelines.filter((p) => runOn.includes(p.id));
+  const llmPerQuestion = targets.reduce((n, p) => n + llmFor(configOf(p)), 0);
+  const goldenCalls = targets.reduce((n, p) => n + goldenCallsFor(configOf(p)), 0);
+  const anyRunning = run.running || live.some((r) => r.running) || !!goldenRun.label;
 
-  useEffect(() => { api.runs().then((r) => { setRuns(r); setChosen(r.slice(0, 4).map((x) => x.id)); }).catch(() => {}); }, []);
+  // named pipelines live on the server; the first visit turns this browser's old board into "My pipeline"
   useEffect(() => {
-    const t = window.setTimeout(() => localStorage.setItem(STORAGE, JSON.stringify({
-      nodes: nodes.map((n) => ({ id: n.id, type: n.data.type, position: n.position, params: n.data.params })),
-      edges: edges.map((e) => ({ source: e.source, target: e.target })),
-    })), 300);
+    if (booted.current) return;
+    booted.current = true;
+    (async () => {
+      let list = await api.pipelines().catch(() => [] as Pipeline[]);
+      if (!list.length) {
+        const legacy = legacyBoard(defaults);
+        const start = legacy ?? initial;
+        list = [await api.createPipeline({ name: legacy ? "My pipeline" : "Pipeline 1", board: toBoard(start.nodes, start.edges),
+          config: compile(start.nodes, start.edges, defaults).config })];
+      }
+      setPipelines(list);
+      const first = list.find((p) => p.id === localStorage.getItem(ACTIVE)) ?? list[0];
+      openPipeline(first);
+      setRunOn([first.id]);
+    })().catch((err) => setHint(`Could not load the pipelines: ${err}`));
+    api.boardRuns().then(setHistory).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // every edit is saved into the active pipeline (debounced)
+  useEffect(() => {
+    if (!activeId) return;
+    const board = toBoard(nodes, edges);
+    const text = JSON.stringify(board);
+    if (text === savedBoard.current) return;
+    const t = window.setTimeout(() => {
+      savedBoard.current = text;
+      api.updatePipeline(activeId, { board, config }).then((p) => setPipelines((ps) => ps.map((x) => (x.id === p.id ? p : x)))).catch(() => {});
+    }, 500);
     return () => window.clearTimeout(t);
-  }, [nodes, edges]);
+  }, [nodes, edges, activeId, config]);
   useEffect(() => { if (!hint) return; const t = window.setTimeout(() => setHint(""), 2600); return () => window.clearTimeout(t); }, [hint]);
 
   // ---------------------------------------------------------------- what the canvas shows
@@ -154,6 +179,58 @@ function Board({ presets, personas, golden, onUsage }: Props) {
   const setParam = (key: string, value: unknown) =>      // params are global config keys: keep every block that shows one in step
     setNodes((ns) => ns.map((n) => (key in n.data.params ? { ...n, data: { ...n.data, params: { ...n.data.params, [key]: value as number | boolean } } } : n)));
 
+  // ---------------------------------------------------------------- named pipelines
+  function openPipeline(p: Pipeline) {
+    const b = fromBoard(p.board, defaults) ?? fromConfig(p.config, defaults, canvas());
+    savedBoard.current = JSON.stringify(toBoard(b.nodes, b.edges));
+    setNodes(b.nodes); setEdges(b.edges); setSelectedId(null);
+    setActiveId(p.id); localStorage.setItem(ACTIVE, p.id);
+    setRun({ running: false, answer: "", citations: [] });
+    window.setTimeout(() => flow.fitView(FIT), 50);
+  }
+  const flushSave = () => {                           // before leaving a pipeline, save what the debounce has not
+    if (!activeId) return;
+    const board = toBoard(nodes, edges);
+    const text = JSON.stringify(board);
+    if (text === savedBoard.current) return;
+    savedBoard.current = text;
+    setPipelines((ps) => ps.map((x) => (x.id === activeId ? { ...x, board, config } : x)));
+    api.updatePipeline(activeId, { board, config }).catch(() => {});
+  };
+  const selectPipeline = (id: string) => {
+    if (id === activeId) return;
+    if (run.running) { setHint("Wait for the run on this pipeline to finish"); return; }
+    const p = pipelines.find((x) => x.id === id);
+    if (!p) return;
+    flushSave(); openPipeline(p);
+    if (runOn.length <= 1) setRunOn([id]);
+  };
+  const renamePipeline = (id: string, name: string) =>
+    api.updatePipeline(id, { name }).then((p) => setPipelines((ps) => ps.map((x) => (x.id === id ? p : x)))).catch((err) => setHint(String(err)));
+  const deletePipeline = async (id: string) => {
+    await api.deletePipeline(id);
+    const rest = pipelines.filter((p) => p.id !== id);
+    setPipelines(rest);
+    setRunOn((r) => r.filter((x) => x !== id));
+    if (id === activeId && rest[0]) { openPipeline(rest[0]); setRunOn([rest[0].id]); }
+  };
+  const newPipeline = async (source: string) => {
+    flushSave();
+    const taken = pipelines.map((p) => p.name);
+    const active = pipelines.find((p) => p.id === activeId);
+    const preset = presets.find((x) => x.id === source);
+    const b = source === "blank" ? { nodes: [makeNode("question", { x: 0, y: 0 }, defaults), makeNode("answer", { x: 600, y: 0 }, defaults)], edges: [] }
+      : source === "copy" ? { nodes, edges }
+        : fromConfig(preset?.config ?? defaults, defaults, canvas());
+    const name = uniqueName(source === "blank" ? "New pipeline" : source === "copy" ? `${active?.name ?? "Pipeline"} copy` : preset?.label ?? "Pipeline", taken);
+    try {
+      const p = await api.createPipeline({ name, board: toBoard(b.nodes, b.edges), config: compile(b.nodes, b.edges, defaults).config });
+      setPipelines((ps) => [...ps, p]);
+      openPipeline(p);
+      if (runOn.length <= 1) setRunOn([p.id]);
+    } catch (err) { setHint(`Could not create the pipeline: ${err}`); }
+  };
+
   // ---------------------------------------------------------------- running one question
   const applyEvent = (e: StreamEvent) => {
     if (e.type === "step") {
@@ -182,50 +259,84 @@ function Board({ presets, personas, golden, onUsage }: Props) {
   const finish = () => {
     setRun((r) => ({ ...r, running: false }));
     setNodes((ns) => ns.map((n) => (n.data.status === "queued" ? { ...n, data: { ...n.data, status: "skipped" } } : n)));
-    onUsage();
   };
-  const stream = async (url: string, body: unknown) => {
+  /** One pipeline's stream: always into the live run list; the active pipeline's run also lights up the board. */
+  const streamRun = async (key: string, isActive: boolean, url: string, body: unknown) => {
+    const update = (e: StreamEvent) => setLive((l) => l.map((r) => (r.key === key ? applyLive(r, e) : r)));
     await streamPost(url, body, (e) => {
+      update(e);
+      if (e.type === "saved") setHistory((h) => [e.run, ...h.filter((x) => x.id !== e.run.id)]);
+      if (!isActive) return;
       if (e.type === "thread") setRun((r) => ({ ...r, threadId: e.thread_id }));
       else applyEvent(e);
-    }).catch((err) => setRun((r) => ({ ...r, error: String(err) })));
-    finish();
+    }).catch((err) => {
+      update({ type: "error", message: String(err) });
+      if (isActive) setRun((r) => ({ ...r, error: String(err) }));
+    });
+    setLive((l) => l.map((r) => (r.key === key ? { ...r, running: false } : r)));
+    if (isActive) finish();
+    onUsage();
   };
   const runQuestion = () => {
-    if (!question.trim() || run.running) return;
-    if (problems.length) { setHint(problems[0]); return; }
-    setSelectedId(null);
-    setNodes((ns) => ns.map((n) => ({ ...n, selected: false, data: { ...n.data, status: active.has(n.id) ? "queued" : "idle", summary: undefined, ms: undefined, llm: undefined, steps: [] } })));
-    setRun({ running: true, answer: "", citations: [], question: question.trim() });
-    stream("/api/experiments/run", { question: question.trim(), persona, config });
+    const q = question.trim();
+    if (!q || run.running || live.some((r) => r.running)) return;
+    if (!targets.length) { setHint("Tick at least one pipeline in Run on"); return; }
+    if (targets.some((p) => p.id === activeId) && problems.length) { setHint(problems[0]); return; }
+    const groupId = newGroupId();
+    if (targets.length > 1) { setSheet(true); setOpenGroup(groupId); }
+    for (const p of targets) {
+      const cfg = configOf(p);
+      const lr = startLive(groupId, p, q, persona, cfg);
+      const isActive = p.id === activeId;
+      setLive((l) => [lr, ...l]);
+      if (isActive) {
+        setSelectedId(null);
+        setNodes((ns) => ns.map((n) => ({ ...n, selected: false, data: { ...n.data, status: active.has(n.id) ? "queued" : "idle", summary: undefined, ms: undefined, llm: undefined, steps: [] } })));
+        setRun({ running: true, answer: "", citations: [], question: q, liveKey: lr.key, groupId });
+      }
+      streamRun(lr.key, isActive, "/api/experiments/run",
+        { question: q, persona, config: cfg, pipeline_id: p.id, pipeline_name: p.name, group_id: groupId });
+    }
   };
   const resume = () => {
-    if (!reply.trim() || !run.threadId) return;
+    if (!reply.trim() || !run.threadId || !run.liveKey) return;
+    const lr = live.find((r) => r.key === run.liveKey);
     setRun((r) => ({ ...r, running: true, ask: undefined }));
+    setLive((l) => l.map((r) => (r.key === run.liveKey ? { ...r, running: true, ask: undefined } : r)));
     setNodes((ns) => ns.map((n) => (n.data.status === "skipped" && active.has(n.id) ? { ...n, data: { ...n.data, status: "queued" } } : n)));
-    stream("/api/experiments/resume", { thread_id: run.threadId, message: reply.trim() });
+    streamRun(run.liveKey, true, "/api/experiments/resume",
+      { thread_id: run.threadId, message: reply.trim(), pipeline_id: lr?.pipelineId, pipeline_name: lr?.name, group_id: lr?.groupId });
     setReply("");
   };
 
   // ---------------------------------------------------------------- golden set
-  const runGolden = async (cfg: Config, label: string) => {
-    setSheet(true);
+  type Meta = { pipeline_id: string | null; pipeline_name: string; group_id: string };
+  const runGolden = async (cfg: Config, label: string, meta: Meta) => {
     setGoldenRun({ label, rows: [], total: 0 });
-    await streamPost("/api/experiments", { name: label, persona: "root", config: cfg }, (e) => {
+    await streamPost("/api/experiments", { name: label, persona: "root", config: cfg, ...meta }, (e) => {
       if (e.type === "start") setGoldenRun((g) => ({ ...g, total: e.questions }));
       else if (e.type === "row") setGoldenRun((g) => ({ ...g, rows: [...g.rows, e.row] }));
-      else if (e.type === "done" && "run" in e) { setRuns((r) => [e.run, ...r]); setChosen((c) => [e.run.id, ...c].slice(0, 4)); }
+      else if (e.type === "done" && "run" in e) {
+        if (e.saved) setHistory((h) => [e.saved!, ...h]);
+      }
       else if (e.type === "error") setGoldenRun((g) => ({ ...g, error: e.message }));
     });
   };
   const goldenBoard = async () => {
-    if (problems.filter((p) => !p.includes("Answer")).length) { setHint(problems[0]); return; }
-    await runGolden(config, runName(nodes, active, config)); setGoldenRun((g) => ({ ...g, label: null })); onUsage();
+    if (!targets.length) { setHint("Tick at least one pipeline in Run on"); return; }
+    if (targets.some((p) => p.id === activeId) && problems.filter((p) => !p.includes("Answer")).length) { setHint(problems[0]); return; }
+    const groupId = newGroupId();
+    setSheet(true); setOpenGroup(groupId);
+    for (const p of targets) await runGolden(configOf(p), p.name, { pipeline_id: p.id, pipeline_name: p.name, group_id: groupId });
+    setGoldenRun((g) => ({ ...g, label: null })); onUsage();
   };
   const goldenClassics = async () => {
+    const groupId = newGroupId();
+    setOpenGroup(groupId);
     for (const id of CLASSICS) {
       const p = presets.find((x) => x.id === id);
-      if (p) await runGolden({ ...p.config, top_k: config.top_k }, `${p.label} @${config.top_k}`);
+      const name = `${p?.label} @${config.top_k}`;
+      if (p) await runGolden({ ...p.config, top_k: config.top_k }, name, { pipeline_id: null, pipeline_name: name, group_id: groupId });
     }
     setGoldenRun((g) => ({ ...g, label: null }));
   };
@@ -240,13 +351,12 @@ function Board({ presets, personas, golden, onUsage }: Props) {
   }, [catalog]);
   const groups = [...new Set(BLOCKS.filter((b) => !b.fixed).map((b) => b.group))];
   const onBoard = new Set(nodes.map((n) => n.data.type));
-  const chosenRuns = chosen.map((id) => runs.find((r) => r.id === id)).filter(Boolean) as ExperimentRun[];
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5">
       {/* toolbar */}
       <div className="glass relative z-20 flex shrink-0 flex-wrap items-center gap-2 rounded-2xl px-3 py-2">
-        <div className="w-48"><Select size="sm" value="" placeholder="Start from a preset…" menuWidth={320} onChange={loadPreset}
+        <div className="w-48"><Select size="sm" value="" placeholder="Load a preset here…" menuWidth={320} onChange={loadPreset}
           options={presets.map((p) => ({ value: p.id, label: p.label, description: p.about }))} /></div>
         <button type="button" onClick={arrange} className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-stone-600 transition hover:bg-stone-100"><Icon name="grid" className="size-3.5" />Arrange</button>
         <button type="button" onClick={clear} className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-stone-600 transition hover:bg-stone-100"><Icon name="x" className="size-3.5" />Clear</button>
@@ -257,18 +367,19 @@ function Board({ presets, personas, golden, onUsage }: Props) {
           <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runQuestion()}
             placeholder="Test question for the board…" className="min-w-0 flex-1 bg-transparent px-2 py-1.5 text-sm outline-none" />
         </div>
-        <button type="button" onClick={runQuestion} disabled={run.running || !question.trim()}
+        <RunOnPicker pipelines={pipelines} chosen={runOn} onChange={setRunOn} costOf={(p) => llmFor(configOf(p))} />
+        <button type="button" onClick={runQuestion} disabled={anyRunning || !question.trim() || !targets.length}
           className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40">
-          {run.running ? <Spinner className="border-white/40 border-t-white" /> : <svg viewBox="0 0 24 24" className="size-3" fill="currentColor" aria-hidden><path d="M7 5v14l12-7z" /></svg>} Run question
+          {run.running || live.some((r) => r.running) ? <Spinner className="border-white/40 border-t-white" /> : <svg viewBox="0 0 24 24" className="size-3" fill="currentColor" aria-hidden><path d="M7 5v14l12-7z" /></svg>} Run
           <span className="rounded bg-white/20 px-1.5 text-2xs">{llmPerQuestion} LLM</span>
         </button>
-        <button type="button" onClick={goldenBoard} disabled={!!goldenRun.label}
+        <button type="button" onClick={goldenBoard} disabled={anyRunning || !targets.length}
           className="flex items-center gap-1.5 rounded-lg btn-secondary px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-300 transition hover:bg-white disabled:opacity-40">
           <Icon name="flag" className="size-3.5" />Golden set <span className="text-2xs font-normal text-stone-500">{goldenCalls ? `${goldenCalls} LLM` : "free"}</span>
         </button>
         <button type="button" onClick={() => setSheet(!sheet)}
           className={`rounded-lg px-3 py-1.5 text-xs font-medium ring-1 transition ${sheet ? "bg-stone-900 text-white ring-stone-900" : "btn-secondary text-stone-600 ring-stone-300 hover:bg-white"}`}>
-          Results {runs.length ? `(${runs.length})` : ""}
+          Results {history.length ? `(${history.length})` : ""}
         </button>
       </div>
 
@@ -299,8 +410,13 @@ function Board({ presets, personas, golden, onUsage }: Props) {
           ))}
         </aside>
 
-        {/* the white board */}
-        <div ref={wrapper} className="relative min-w-0 flex-1 overflow-hidden rounded-2xl bg-white/45 ring-1 ring-stone-900/[0.06]"
+        {/* the pipelines (tabs) and the white board */}
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="glass relative z-10 rounded-2xl px-1.5 py-1.5">
+          <PipelineTabs pipelines={pipelines} activeId={activeId} presets={presets} onSelect={selectPipeline}
+            onRename={renamePipeline} onDelete={deletePipeline} onNew={newPipeline} />
+        </div>
+        <div ref={wrapper} className="relative min-h-0 flex-1 overflow-hidden rounded-2xl bg-white/45 ring-1 ring-stone-900/[0.06]"
           onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }} onDrop={onDrop}>
           <ReactFlow<BlockNode, FlowEdge> nodes={shownNodes} edges={shownEdges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
             onConnect={onConnect} isValidConnection={isValidConnection} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
@@ -320,6 +436,7 @@ function Board({ presets, personas, golden, onUsage }: Props) {
             </div>
           )}
           {hint && <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-stone-900 px-3 py-1.5 text-xs text-white shadow-sm animate-pop">{hint}</div>}
+        </div>
         </div>
 
         {/* inspector */}
@@ -367,8 +484,9 @@ function Board({ presets, personas, golden, onUsage }: Props) {
               <div className="text-[15px] font-semibold tracking-tight text-stone-900">Run</div>
               {!run.question && !run.answer && (
                 <p className="text-xs leading-relaxed text-stone-500">
-                  Build a pipeline on the board, type a test question and press <b>Run question</b>. Each block lights up with what it did;
-                  click one to see its details. <b>Golden set</b> scores the retrieval part on the 12 golden questions.
+                  Build a pipeline on the board (each tab above it is a named pipeline), type a question and press <b>Run</b>.
+                  Each block lights up with what it did; click one to see its details. Tick several pipelines in <b>Run on</b> to
+                  compare them on the same question. <b>Golden set</b> scores them on the 12 golden questions. Every run is saved in <b>Results</b>.
                 </p>
               )}
               {run.question && <div className="rounded-2xl rounded-br-md bg-accent px-3 py-2 text-small text-white">{run.question}</div>}
@@ -401,11 +519,12 @@ function Board({ presets, personas, golden, onUsage }: Props) {
                 </div>
               )}
               {run.metrics && <MetricsCard m={run.metrics} onOpen={() => setMapOf(run.metrics!)} />}
-              {!run.running && run.ms !== undefined && (
+              {!run.running && run.groupId && (
                 <div className="flex items-center gap-2 rounded-xl bg-white/50 px-3 py-2 text-2xs leading-snug text-stone-600 ring-1 ring-stone-200">
-                  <span className="min-w-0 flex-1">This one-question test is not saved to Results. To compare this board with others, score it on all 12 golden questions.</span>
-                  <button type="button" onClick={goldenBoard} disabled={!!goldenRun.label}
-                    className="btn-secondary shrink-0 rounded-md px-2 py-1 text-2xs font-semibold text-accent ring-1 ring-stone-300 disabled:opacity-40">Golden set</button>
+                  <Icon name="checkcircle" className="size-3.5 shrink-0 text-emerald-600" />
+                  <span className="min-w-0 flex-1">Saved in Results. Run the same question on another pipeline to compare them.</span>
+                  <button type="button" onClick={() => { setOpenGroup(run.groupId!); setSheet(true); }}
+                    className="btn-secondary shrink-0 rounded-md px-2 py-1 text-2xs font-semibold text-accent ring-1 ring-stone-300">Open</button>
                 </div>
               )}
               {!run.running && !run.metrics && isGolden && (
@@ -425,50 +544,33 @@ function Board({ presets, personas, golden, onUsage }: Props) {
           )}
         </aside>
 
-        {/* results sheet */}
+        {/* results sheet: every saved run, and the comparison of the picked ones */}
         {sheet && (
           <div className="glass-strong absolute inset-x-0 bottom-0 z-30 flex h-[86%] flex-col overflow-hidden rounded-2xl bg-canvas/95! animate-fade-up">
             <div className="flex items-center gap-3 border-b border-stone-200 px-5 py-3">
               <Icon name="flag" className="size-4 text-accent" />
-              <div className="text-sm font-semibold text-stone-900">Golden set results</div>
-              <span className="hidden text-2xs text-stone-500 lg:inline">how well each pipeline finds the right chunk for 12 questions with a known answer</span>
-              <button type="button" onClick={goldenClassics} disabled={!!goldenRun.label}
+              <div className="text-sm font-semibold text-stone-900">Results</div>
+              <span className="hidden text-2xs text-stone-500 lg:inline">every run is saved here: open one, or tick runs from different entries to compare them</span>
+              <button type="button" onClick={goldenClassics} disabled={anyRunning}
                 className="ml-auto rounded-lg btn-secondary px-3 py-1 text-xs font-medium text-stone-700 ring-1 ring-stone-300 transition hover:bg-white disabled:opacity-40">
-                Run the 4 classics
-              </button>
-              <button type="button" onClick={goldenBoard} disabled={!!goldenRun.label} title={`scores ${runName(nodes, active, config)} on the 12 golden questions and saves it here`}
-                className="btn-primary flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold disabled:opacity-40">
-                <Icon name="flag" className="size-3.5" />Score this board
+                Golden set on the 4 classics
               </button>
               <button type="button" aria-label="close results" onClick={() => setSheet(false)} className="flex size-7 items-center justify-center rounded-full bg-black/5 text-stone-500 hover:bg-black/10"><Icon name="x" className="size-3.5" /></button>
             </div>
-            <div className="flex min-h-0 flex-1">
-              <aside className="w-64 shrink-0 overflow-y-auto border-r border-stone-200 p-3 xl:w-72">
-                <div className="mb-2 px-1">
-                  <div className="text-2xs font-semibold tracking-wider text-stone-500 uppercase">Runs ({runs.length})</div>
-                  <div className="text-2xs leading-snug text-stone-500">Tick runs to compare them. Each bar is one question, green = found.</div>
-                  <div className="mt-1.5 rounded-lg bg-accent/[0.06] px-2 py-1.5 text-2xs leading-snug text-stone-600 ring-1 ring-accent/15">
-                    Only <b>Golden set</b> runs are saved here: they score the board on all 12 questions. <b>Run question</b> tests one question and shows its result on the board only.
-                  </div>
-                </div>
-                <RunList runs={runs} chosen={chosen}
-                  onToggle={(id) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]))}
-                  onDelete={async (id) => { await api.deleteRun(id); setRuns((x) => x.filter((y) => y.id !== id)); setChosen((c) => c.filter((x) => x !== id)); }} />
-              </aside>
-              <div className="min-w-0 flex-1 space-y-6 overflow-y-auto px-5 py-4">
+            <RunHistory history={history} live={live} pipelines={pipelines} openGroup={openGroup} k={Number(config.top_k)}
+              onOpenGroup={setOpenGroup} onOpenMap={setMapOf}
+              onDeletedGroup={(gid) => { setHistory((h) => h.filter((r) => r.group_id !== gid)); setLive((l) => l.filter((r) => r.groupId !== gid)); if (gid === openGroup) setOpenGroup(null); }}
+              progress={<>
                 {goldenRun.error && <div className="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">{goldenRun.error}</div>}
-                {(goldenRun.label || goldenRun.rows.length > 0) && (
+                {goldenRun.label && (
                   <section>
                     <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-600">
-                      {goldenRun.label && <Spinner />}<b>{goldenRun.label ? `Running ${goldenRun.label}` : "Last run"}</b> · {goldenRun.rows.length} of {goldenRun.total} questions
+                      <Spinner /><b>Golden set on {goldenRun.label}</b> · {goldenRun.rows.length} of {goldenRun.total} questions
                     </div>
                     <RowsTable rows={goldenRun.rows} total={goldenRun.total} onOpen={setMapOf} />
                   </section>
                 )}
-                <HowToRead k={chosenRuns[0]?.summary.k ?? config.top_k} />
-                <Compare runs={chosenRuns} onOpen={setMapOf} />
-              </div>
-            </div>
+              </>} />
           </div>
         )}
         {mapOf && <MetricsModal m={mapOf} onClose={() => setMapOf(null)} />}

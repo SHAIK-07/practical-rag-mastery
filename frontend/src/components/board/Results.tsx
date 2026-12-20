@@ -33,10 +33,6 @@ const PILL: Record<Tone, string> = {
   miss: "bg-stone-100 text-stone-500 ring-stone-200",
   error: "bg-red-50 text-red-700 ring-red-200",
 };
-const DOT: Record<Tone, string> = {
-  top: "bg-emerald-600", found: "bg-emerald-300", late: "bg-amber-300", file: "bg-amber-300", miss: "bg-stone-200", error: "bg-red-400",
-};
-
 function Pill({ o }: { o: Outcome }) {
   return <span title={o.help} className={`inline-flex min-w-11 justify-center rounded-md px-1.5 py-0.5 font-mono text-2xs font-semibold ring-1 ${PILL[o.tone]}`}>{o.label}</span>;
 }
@@ -133,7 +129,7 @@ export function pipelineText(c: ExperimentRun["config"]): string {
   return parts.filter(Boolean).join(" → ") || "—";
 }
 
-function ago(iso?: string) {
+export function ago(iso?: string) {
   if (!iso) return "";
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
   if (!Number.isFinite(s)) return "";
@@ -141,53 +137,6 @@ function ago(iso?: string) {
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
-const sameScores = (a: ExperimentRun, b: ExperimentRun) =>
-  a.name === b.name && GROUPS.every((g) => g.metrics.every((m) => m.key === "seconds" || a.summary[m.key] === b.summary[m.key]));
-
-// ------------------------------------------------------------------ left rail: one card per saved run
-
-export function RunList({ runs, chosen, onToggle, onDelete }: {
-  runs: ExperimentRun[]; chosen: string[]; onToggle: (id: string) => void; onDelete: (id: string) => void;
-}) {
-  if (!runs.length) return <div className="px-1 text-xs leading-relaxed text-stone-500">No runs yet. Press <b>Golden set</b> to score the board, or run the classics.</div>;
-  return (
-    <ul className="space-y-2">
-      {runs.map((run, i) => {
-        const on = chosen.includes(run.id);
-        const repeat = runs.slice(0, i).some((r) => sameScores(r, run));
-        const k = run.summary.k;
-        return (
-          <li key={run.id}>
-            <label className={`card group block cursor-pointer rounded-xl p-2.5 ring-1 transition ${on ? "ring-2 ring-accent/50" : "ring-stone-200"}`}>
-              <div className="flex items-start gap-2">
-                <input type="checkbox" className="mt-0.5 accent-accent" checked={on} onChange={() => onToggle(run.id)} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-small font-semibold text-stone-900" title={run.name}>{run.name}</div>
-                  <div className="truncate text-2xs text-stone-500" title={pipelineText(run.config)}>{pipelineText(run.config)} · top {k}</div>
-                </div>
-                <button type="button" aria-label={`delete run ${run.name}`} title="delete run"
-                  onClick={(e) => { e.preventDefault(); onDelete(run.id); }}
-                  className="rounded p-0.5 text-stone-400 opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100">
-                  <Icon name="x" className="size-3.5" />
-                </button>
-              </div>
-              <div className="mt-2 flex gap-[3px]" aria-hidden>
-                {run.rows.map((r) => { const o = outcome(r, k); return <span key={r.id} title={`${r.id}: ${o.help}`} className={`h-2 flex-1 rounded-sm ${DOT[o.tone]}`} />; })}
-              </div>
-              <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-2xs whitespace-nowrap text-stone-600">
-                <span><b className="text-stone-900">{run.summary["evidence@k"]}/{run.summary.questions}</b> found</span>
-                <span>MRR <b className="tabular text-stone-900">{fmtNum(run.summary.MRR)}</b></span>
-                <span className="tabular">{fmtNum(run.summary.seconds)} s</span>
-                <span className="ml-auto text-stone-500">{repeat ? "repeat · " : ""}{ago(run.created_at)}</span>
-              </div>
-            </label>
-          </li>
-        );
-      })}
-    </ul>
-  );
 }
 
 // ------------------------------------------------------------------ how to read the sheet
@@ -269,7 +218,8 @@ function takeaways(runs: ExperimentRun[]): string[] {
     const top = runs[mrr.indexOf(Math.max(...mrr))];
     const firsts = top.rows.filter((x) => x.first_relevant_rank === 1).length;
     const rest = runs.filter((r) => r !== top).map((r) => r.summary.MRR);
-    out.push(`${top.name} ranks the right chunk highest: MRR ${fmtNum(top.summary.MRR)} against ${fmtNum(Math.min(...rest))}–${fmtNum(Math.max(...rest))}, with the right chunk first for ${firsts} of ${q} questions.`);
+    const restText = Math.min(...rest) === Math.max(...rest) ? fmtNum(rest[0]) : `${fmtNum(Math.min(...rest))}–${fmtNum(Math.max(...rest))}`;
+    out.push(`${top.name} ranks the right chunk highest: MRR ${fmtNum(top.summary.MRR)} against ${restText}, with the right chunk first for ${firsts} of ${q} questions.`);
     const secs = runs.map((r) => r.summary.seconds);
     const slow = runs[secs.indexOf(Math.max(...secs))];
     const fast = runs[secs.indexOf(Math.min(...secs))];
