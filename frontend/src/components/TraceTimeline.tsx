@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Step } from "../types";
 import { DataView } from "./DataView";
@@ -116,45 +116,63 @@ export function StepCard({ step, maxMs }: { step: Step; maxMs: number }) {
   );
 }
 
-/** The "What happened" dropdown under each answer. Open while streaming, collapsed afterwards. */
-export function TraceTimeline({ steps, live, llmCalls, ms }: { steps: Step[]; live: boolean; llmCalls?: number; ms?: number }) {
-  const [open, setOpen] = useState(live);
+/** The "Worked for 3.2 s" disclosure ABOVE each answer (as in ChatGPT / Claude): collapsed by default, so the answer
+ * reads first. While the turn runs, its label is the step running now. Open, it shows `children` (sources, run
+ * details) and then every step of the trace. */
+export function TraceTimeline({ steps, live, status, llmCalls, ms, sources, children }: {
+  steps: Step[]; live: boolean; status?: string; llmCalls?: number; ms?: number; sources?: string; children?: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
   const seen = useRef(false);
   if (open) seen.current = true;
-  useEffect(() => { if (live) setOpen(true); }, [live]);
   const maxMs = Math.max(1, ...steps.map((s) => s.ms || 0));
   const calls = llmCalls ?? steps.reduce((n, s) => n + (s.llm_calls || 0), 0);
   const total = ms ?? steps.reduce((n, s) => n + (s.ms || 0), 0);
   const byStage = new Map<string, number>();
   for (const s of steps) byStage.set(s.stage, (byStage.get(s.stage) ?? 0) + (s.ms || 0));
   const stageTotal = [...byStage.values()].reduce((a, b) => a + b, 0) || 1;
+  const label = live ? `${steps.length ? steps[steps.length - 1].name : "Thinking"}…`
+    : status === "interrupted" ? "Paused, waiting for you"
+    : status === "error" ? `Stopped${total ? ` after ${fmtMs(total)}` : ""}`
+    : `Worked for ${fmtMs(total)}`;
+  const details = [`${steps.length} step${steps.length === 1 ? "" : "s"}`, `${calls} LLM call${calls === 1 ? "" : "s"}`,
+    ...(sources ? [sources] : [])].join(" · ");
 
   return (
-    <div className={`mt-3 rounded-lg ring-1 transition-colors duration-150 ${open ? "bg-stone-50 ring-stone-200" : "bg-stone-50 ring-stone-200 hover:bg-stone-100"}`}>
-      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left">
-        <Icon name="chevron" className={`size-3.5 text-stone-500 transition-transform duration-200 ${open ? "rotate-90" : ""}`} />
-        <span className="text-xs font-semibold text-stone-700">What happened</span>
+    <div>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+        className="group flex items-center gap-1.5 rounded-md py-1 text-left text-small text-stone-500 transition-colors hover:text-stone-800">
         {live && <Spinner />}
-        <span className="font-mono text-2xs text-stone-500">
-          {steps.length} steps{total ? ` · ${fmtMs(total)}` : ""} · {calls} LLM call{calls === 1 ? "" : "s"}
-        </span>
-        <div className="ml-auto flex h-1.5 w-44 gap-px overflow-hidden rounded-full bg-black/5" title="time per stage">
-          {[...byStage.entries()].map(([stage, t]) => (
-            <div key={stage} className={`${stageStyle(stage).bar} transition-[width] duration-700 ease-out`} style={{ width: `${(t / stageTotal) * 100}%` }} title={`${stage}: ${fmtMs(t)}`} />
-          ))}
-        </div>
+        <span className={live ? "shimmer-text font-medium" : "font-medium"}>{label}</span>
+        <span className="font-mono text-2xs text-stone-400 transition-colors group-hover:text-stone-500">{details}</span>
+        <Icon name="chevron" className={`size-3.5 transition-transform duration-200 ${open ? "rotate-90" : ""}`} />
       </button>
       <div className={`grid transition-[grid-template-rows] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
         <div className="overflow-hidden">
           {seen.current && (
-            <ol className="relative space-y-0.5 px-2.5 pb-3 before:absolute before:top-3 before:bottom-4 before:left-[18px] before:w-px before:bg-stone-200">
-              {steps.map((s, i) => <StepCard key={i} step={s} maxMs={maxMs} />)}
-              {live && (
-                <li className="flex items-center gap-2 pl-6 text-xs text-stone-500">
-                  <span className="flow-line h-4 w-0.5 rounded-full" /> <span className="shimmer-text">running…</span>
-                </li>
+            <div className="mt-1.5 mb-1 space-y-3 rounded-xl bg-stone-50/80 p-3 ring-1 ring-stone-200">
+              {children}
+              {steps.length > 0 && (
+                <div>
+                  <div className="mb-1 flex items-center gap-2 px-1.5">
+                    <span className="text-2xs font-semibold tracking-wide text-stone-500 uppercase">Steps</span>
+                    <div className="ml-auto flex h-1.5 w-44 gap-px overflow-hidden rounded-full bg-black/5" title="time per stage">
+                      {[...byStage.entries()].map(([stage, t]) => (
+                        <div key={stage} className={`${stageStyle(stage).bar} transition-[width] duration-700 ease-out`} style={{ width: `${(t / stageTotal) * 100}%` }} title={`${stage}: ${fmtMs(t)}`} />
+                      ))}
+                    </div>
+                  </div>
+                  <ol className="relative space-y-0.5 before:absolute before:top-3 before:bottom-4 before:left-[8px] before:w-px before:bg-stone-200">
+                    {steps.map((s, i) => <StepCard key={i} step={s} maxMs={maxMs} />)}
+                    {live && (
+                      <li className="flex items-center gap-2 pl-6 text-xs text-stone-500">
+                        <span className="flow-line h-4 w-0.5 rounded-full" /> <span className="shimmer-text">running…</span>
+                      </li>
+                    )}
+                  </ol>
+                </div>
               )}
-            </ol>
+            </div>
           )}
         </div>
       </div>

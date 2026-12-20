@@ -40,27 +40,59 @@ export function Message({ turn, onReply }: { turn: ChatTurn; onReply: (text: str
   const { openChunk } = useApp();
   const enabled = Object.entries(turn.config ?? {}).filter(([, v]) => v === true).map(([k]) => k);
 
+  const showWork = live || turn.steps.length > 0;
+  const cited = turn.citations.filter((c) => used.has(c.n)).length;
+
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <div className="flex justify-end animate-fade-up">
         <div className="max-w-[80%] rounded-2xl rounded-br-md bg-stone-900/[0.06] px-4 py-2 text-sm leading-relaxed whitespace-pre-wrap text-stone-900">
           {turn.question}
         </div>
       </div>
 
-      <div className="card rounded-2xl px-5 py-4 ring-1 ring-stone-900/[0.06]">
-        {turn.answer ? (
+      <div className="space-y-1.5">
+        {showWork && (
+          <TraceTimeline steps={turn.steps} live={live} status={turn.status} llmCalls={turn.llm_calls} ms={turn.ms}
+            sources={cited ? `${cited} cited` : turn.citations.length ? `${turn.citations.length} retrieved` : undefined}>
+            {(turn.status === "done" || turn.status === "error") && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 font-mono text-2xs text-stone-500">
+                {turn.persona && <span>as {turn.persona}</span>}
+                {turn.route && <span className="text-violet-700">route: {turn.route}</span>}
+                {turn.ms !== undefined && <span>{fmtMs(turn.ms)}</span>}
+                {turn.llm_calls !== undefined && <span className="text-violet-700">{turn.llm_calls} LLM call{turn.llm_calls === 1 ? "" : "s"}</span>}
+                {enabled.length > 0 && <span title={enabled.join(", ")}>{enabled.length} strategies</span>}
+              </div>
+            )}
+            {turn.citations.length > 0 && (
+              <div>
+                <div className="mb-1 px-1.5 text-2xs font-semibold tracking-wide text-stone-500 uppercase">
+                  Sources sent to the model{used.size ? ` · ${cited} cited` : ""}
+                </div>
+                <div className="space-y-0.5">
+                  {turn.citations.map((c) => (
+                    <button key={c.n} type="button" onClick={() => openChunk(c.id)}
+                      className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition hover:bg-white ${used.size && !used.has(c.n) ? "opacity-55" : ""}`}
+                      title={used.has(c.n) ? "cited in the answer" : "sent to the LLM but not cited"}>
+                      <span className="inline-flex h-[1.15rem] min-w-[1.15rem] items-center justify-center rounded-full bg-accent/12 px-1 text-2xs font-semibold text-accent">{c.n}</span>
+                      <span className="truncate text-stone-700">{c.title || c.path}</span>
+                      {c.page ? <span className="text-stone-500">p.{c.page}</span> : null}
+                      <YearBadge year={c.year} />
+                      <AccessBadge access={c.access} />
+                      {c.note && <span className="text-2xs text-indigo-600">{c.note}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </TraceTimeline>
+        )}
+
+        {turn.answer && (
           <div className={`prose-answer text-sm text-stone-800 ${live ? "caret" : ""}`}>
             <Markdown text={linkCitations(turn.answer)} components={answerComponents} />
           </div>
-        ) : live ? (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="flex gap-1">
-              {[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-bounce rounded-full bg-accent/60" style={{ animationDelay: `${i * 120}ms` }} />)}
-            </span>
-            <span className="shimmer-text font-medium">{turn.steps.length ? turn.steps[turn.steps.length - 1].name : "Thinking"}…</span>
-          </div>
-        ) : null}
+        )}
 
         {turn.status === "interrupted" && (
           <form className="mt-2 rounded-lg bg-amber-50 p-4 ring-1 ring-amber-200 animate-pop"
@@ -84,35 +116,6 @@ export function Message({ turn, onReply }: { turn: ChatTurn; onReply: (text: str
         {turn.status === "error" && (
           <div className="mt-2 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-700 ring-1 ring-red-200 animate-pop">{turn.error}</div>
         )}
-
-        {turn.citations.length > 0 && (
-          <div className="mt-3 space-y-0.5 border-t border-stone-200 pt-2.5">
-            {turn.citations.map((c) => (
-              <button key={c.n} type="button" onClick={() => openChunk(c.id)}
-                className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition hover:bg-stone-50 ${used.size && !used.has(c.n) ? "opacity-55" : ""}`}
-                title={used.has(c.n) ? "cited in the answer" : "sent to the LLM but not cited"}>
-                <span className="inline-flex h-[1.15rem] min-w-[1.15rem] items-center justify-center rounded-full bg-accent/12 px-1 text-2xs font-semibold text-accent">{c.n}</span>
-                <span className="truncate text-stone-700">{c.title || c.path}</span>
-                {c.page ? <span className="text-stone-500">p.{c.page}</span> : null}
-                <YearBadge year={c.year} />
-                <AccessBadge access={c.access} />
-                {c.note && <span className="text-2xs text-indigo-600">{c.note}</span>}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {(turn.status === "done" || turn.status === "error") && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-2xs text-stone-500">
-            {turn.persona && <span>as {turn.persona}</span>}
-            {turn.route && <span className="text-violet-700">route: {turn.route}</span>}
-            {turn.ms !== undefined && <span>{fmtMs(turn.ms)}</span>}
-            {turn.llm_calls !== undefined && <span className="text-violet-700">{turn.llm_calls} LLM call{turn.llm_calls === 1 ? "" : "s"}</span>}
-            {enabled.length > 0 && <span title={enabled.join(", ")}>{enabled.length} strategies</span>}
-          </div>
-        )}
-
-        {turn.steps.length > 0 && <TraceTimeline steps={turn.steps} live={live} llmCalls={turn.llm_calls} ms={turn.ms} />}
       </div>
     </div>
   );

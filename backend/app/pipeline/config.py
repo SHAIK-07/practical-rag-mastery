@@ -68,7 +68,8 @@ CATALOG = [
     ("llm_cache", "Cache", "Exact LLM cache", 0, "10_caching_and_incremental_indexing",
      "Same model + same prompt -> the stored reply, 0 LLM calls. Covers query rewrites, graders and the final answer.", []),
     ("router", "Agentic", "Router", 1, "07_langgraph_agentic_rag",
-     "LLM picks a route: knowledge base, tax calculator, ask the user for missing facts (pause + resume), or refuse.", []),
+     "LLM picks a route: knowledge base, tax calculator, ask the user for missing facts (pause + resume), "
+     "small talk (answered from the conversation, no retrieval), or refuse.", []),
     ("rewrite_followup", "Query", "Follow-up rewrite", 1, "04_query_transformations",
      "Rewrites a follow-up into a standalone question using this session's history (only when there is history).", []),
     ("multi_query", "Query", "Multi-query", 1, "04_query_transformations",
@@ -162,7 +163,7 @@ PRESETS = {
                                   token_budget=2500, edge_order=True)},
     "query_rewrites": {"label": "Query rewrites (NB04)", "about": "Follow-up rewrite + multi-query + decomposition.",
                        "config": _preset(rewrite_followup=True, multi_query=True, decompose=True, rerank=True)},
-    "agentic": {"label": "Agentic (NB07)", "about": "Router: knowledge base, calculator, clarify (pause/resume), refuse.",
+    "agentic": {"label": "Agentic (NB07)", "about": "Router: knowledge base, calculator, clarify (pause/resume), small talk, refuse.",
                 "config": _preset(router=True, personal_lane=True, rerank=True, rewrite_followup=True)},
     "corrective": {"label": "Corrective (CRAG + Self-RAG)", "about": "Notebook 08: grade chunks, retry, check the answer.",
                    "config": _preset(crag=True, self_rag=True, rerank=True)},

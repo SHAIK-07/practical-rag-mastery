@@ -5,25 +5,28 @@ from pydantic import BaseModel, Field
 
 from ... import ROOT_DIR
 from .. import llm as L
+from .generate import history_text
 
 # ------------------------------------------------------------------ router (notebook 07)
 ROUTER_PROMPT = """You route questions for an Indian income tax assistant.
 - knowledge_base: rules, limits, forms, deadlines, procedures, the Income-tax Act
 - calculator: the user wants their tax amount computed AND gives their income
 - clarify: the user wants a personal tax amount or advice but leaves out needed facts (like their income)
-- out_of_scope: not about Indian income tax
-
+- chat: greetings, thanks, small talk, or a question about this conversation itself (like the name they gave earlier)
+- out_of_scope: anything else that is not about Indian income tax
+{history}
 Question: {question}"""
 
 
 class Route(BaseModel):
-    route: Literal["knowledge_base", "calculator", "clarify", "out_of_scope"]
+    route: Literal["knowledge_base", "calculator", "clarify", "chat", "out_of_scope"]
     reason: str = Field(description="one short sentence")
 
 
-def route(engine, tracer, question):
+def route(engine, tracer, question, history=()):
+    past = f"\nConversation so far:\n{history_text(history)}\n" if history else ""
     with tracer.timed() as t:
-        decision = L.structured(engine, tracer, Route, ROUTER_PROMPT.format(question=question))
+        decision = L.structured(engine, tracer, Route, ROUTER_PROMPT.format(question=question, history=past))
     tracer.add("router", "Router", "Agentic", f"→ {decision.route}: {decision.reason}",
                {"route": decision.route, "reason": decision.reason}, t["ms"], llm_calls=t["llm_calls"])
     return decision.route

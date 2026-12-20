@@ -76,6 +76,30 @@ def test_out_of_scope_is_refused_without_retrieval(client, fake_llm):
     fake_llm.structured = {}
 
 
+def test_small_talk_is_answered_from_the_conversation_without_retrieval(client, fake_llm):
+    fake_llm.structured = {"Route": {"route": "chat", "reason": "a greeting"}}
+    sid = new_session(client, preset="agentic")["id"]
+    events(client.post(f"/api/sessions/{sid}/chat", json={"message": "hi, my name is Asha"}))
+    evs = events(client.post(f"/api/sessions/{sid}/chat", json={"message": "what is my name?"}))
+    kinds = {e["step"]["kind"] for e in evs if e["type"] == "step"}
+    assert "dense" not in kinds and "sparse" not in kinds and "generate" in kinds
+    turn = evs[-1]["turn"]
+    assert turn["route"] == "chat" and turn["citations"] == [] and turn["llm_calls"] == 2   # router + reply
+    assert "hi, my name is Asha" in fake_llm.prompts[-1] and "what is my name?" in fake_llm.prompts[-1]
+    fake_llm.structured = {}
+
+
+def test_grounded_answer_sees_the_conversation(client, fake_llm):
+    """Router off (Hybrid RRF): the grounded prompt still gets earlier turns, and the small-talk rule."""
+    sid = new_session(client, preset="hybrid")["id"]
+    events(client.post(f"/api/sessions/{sid}/chat", json={"message": "my name is Asha"}))
+    first = fake_llm.prompts[-1]
+    assert "Never take a tax fact from the conversation" in first and first.count("human:") == 1   # no history yet
+    events(client.post(f"/api/sessions/{sid}/chat", json={"message": "what is my name?"}))
+    prompt = fake_llm.prompts[-1]
+    assert prompt.count("human:") == 2 and "human: my name is Asha" in prompt and "Question: what is my name?" in prompt
+
+
 def test_chunk_access_is_checked(client, engine):
     ca_chunk = next(i for i in engine.ids if engine.meta(i).get("access_level") == "ca_advisor")
     url = "/api/chunks/" + quote(ca_chunk, safe="")

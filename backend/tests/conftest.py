@@ -22,6 +22,7 @@ class FakeLLM(BaseChatModel):
     answer: str = "The standard deduction is Rs. 75,000 [1]."
     structured: dict[str, Any] = {}
     calls: list[str] = []
+    prompts: list[str] = []          # what each streamed call was sent, as text
 
     @property
     def _llm_type(self):
@@ -33,6 +34,7 @@ class FakeLLM(BaseChatModel):
 
     def _stream(self, messages, stop=None, run_manager=None, **kwargs):
         self.calls.append("stream")
+        self.prompts.append("\n".join(f"{m.type}: {m.content}" for m in messages))
         for word in self.answer.split(" "):
             yield ChatGenerationChunk(message=AIMessageChunk(content=word + " "))
 

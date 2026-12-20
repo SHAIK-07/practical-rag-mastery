@@ -72,7 +72,7 @@ export function ChatPanel({ session, turns, golden, personas, busy, onSend, onRe
             <div className="pt-6 animate-fade-up">
               <h3 className="mb-1 text-xl font-semibold tracking-tight text-stone-900">Ask about Indian income tax</h3>
               <p className="mb-5 max-w-xl text-sm text-stone-500">
-                The answer streams in. Open <b className="text-stone-700">What happened</b> under it to watch every step: the query embedding,
+                The answer streams in. Open the <b className="text-stone-700">Worked for…</b> line above it to see the sources and every step: the query embedding,
                 BM25 and dense scores, fusion, access filtering, reranking, the context sent and the LLM calls.
               </p>
               <div className="grid gap-2 sm:grid-cols-2">

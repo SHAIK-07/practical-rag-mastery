@@ -5,6 +5,7 @@ START → start_turn → cache_lookup ─┬─ semantic cache hit → finalize
                              │                                                       │                 ├─ rewrite → retrieve (loop)
                              │                                                       └─ context        └─ give_up
                              ├─ calculator / clarify → extract_tax → ask_salary (interrupt) → compute_tax
+                             ├─ chat (greetings, "what is my name?") → small_talk: answered from the history
                              └─ out_of_scope
 context → generate ─┬─ self_rag? → self_check ─┬─ not grounded → generate (once more)
                     └─ finalize                 └─ finalize → END
@@ -89,7 +90,7 @@ def router_node(state):
     if not _cfg(state)["router"]:
         return {"route": "knowledge_base"}
     tracer = _tracer(state, "router")
-    return {"route": agentic.route(get_engine(), tracer, state["question"]), "steps": tracer.steps}
+    return {"route": agentic.route(get_engine(), tracer, state["question"], _history(state)), "steps": tracer.steps}
 
 
 def extract_tax(state):
@@ -119,6 +120,12 @@ def compute_tax(state):
         answer = agentic.tax_answer(tracer, inputs)
     _stream_text(tracer, answer)
     return {"answer": answer, "steps": tracer.steps}
+
+
+def small_talk(state):
+    tracer = _tracer(state, "small_talk")
+    answer = generate.small_talk(get_engine(), tracer, state["question"], _history(state))
+    return {"answer": answer, "citations": [], "steps": tracer.steps}
 
 
 def out_of_scope(state):
@@ -199,7 +206,7 @@ def generate_node(state):
         tracer.add("generate", "Grounded generation", "Generate", "no context: refusing without calling the LLM")
         _stream_text(tracer, NOT_FOUND)
         return {"answer": NOT_FOUND, "citations": [], "generations": state.get("generations", 0) + 1, "steps": tracer.steps}
-    answer, cites = generate.generate(get_engine(), tracer, _search_question(state), blocks)
+    answer, cites = generate.generate(get_engine(), tracer, _search_question(state), blocks, _history(state))
     return {"answer": answer, "citations": cites, "generations": state.get("generations", 0) + 1, "steps": tracer.steps}
 
 
@@ -211,9 +218,11 @@ def self_check_node(state):
 
 def _cacheable(state, cfg):
     answer = state.get("answer") or ""
+    cites_something = bool(generate.check_citations(answer, len(state.get("citations") or []))["used"])
     return (cfg["semantic_cache"] and cfg["generate"] and not state.get("cache_hit") and state.get("citations")
             and (state.get("route") or "knowledge_base") == "knowledge_base" and answer and answer != NOT_FOUND
-            and not answer.startswith("I don't have enough information"))
+            and not answer.startswith("I don't have enough information")
+            and cites_something)               # a reply from the conversation ("Hi Asha!") belongs to this chat only
 
 
 def finalize(state):
@@ -240,7 +249,7 @@ def after_cache(state):
 
 def after_router(state):
     return {"knowledge_base": "transform", "calculator": "extract_tax", "clarify": "extract_tax",
-            "out_of_scope": "out_of_scope"}.get(state.get("route") or "knowledge_base", "transform")
+            "chat": "small_talk", "out_of_scope": "out_of_scope"}.get(state.get("route") or "knowledge_base", "transform")
 
 
 def after_postprocess(state):
@@ -269,7 +278,7 @@ def build_graph(checkpointer=None):
     # TypedDictLike protocols. A false alarm; LangGraph documents StateGraph(SomeTypedDict) exactly like this.
     g = StateGraph(RagState)  # pyrefly: ignore[bad-specialization]
     for name, fn in [("start_turn", start_turn), ("cache_lookup", cache_lookup), ("router", router_node), ("extract_tax", extract_tax),
-                     ("ask_salary", ask_salary), ("compute_tax", compute_tax), ("out_of_scope", out_of_scope),
+                     ("ask_salary", ask_salary), ("compute_tax", compute_tax), ("small_talk", small_talk), ("out_of_scope", out_of_scope),
                      ("transform", transform), ("retrieve", retrieve_node), ("postprocess", postprocess),
                      ("grade", grade_node), ("crag_rewrite", crag_rewrite), ("give_up", give_up),
                      ("context", context_node), ("generate", generate_node), ("self_check", self_check_node),
@@ -278,7 +287,8 @@ def build_graph(checkpointer=None):
     g.add_edge(START, "start_turn")
     g.add_edge("start_turn", "cache_lookup")
     g.add_conditional_edges("cache_lookup", after_cache, ["router", "finalize"])
-    g.add_conditional_edges("router", after_router, ["transform", "extract_tax", "out_of_scope"])
+    g.add_conditional_edges("router", after_router, ["transform", "extract_tax", "small_talk", "out_of_scope"])
+    g.add_edge("small_talk", "finalize")
     g.add_edge("extract_tax", "ask_salary")
     g.add_edge("ask_salary", "compute_tax")
     g.add_edge("compute_tax", "finalize")
